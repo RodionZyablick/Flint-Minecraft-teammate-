@@ -1,0 +1,480 @@
+package flint.mod;
+
+import net.minecraft.block.Block;
+import net.minecraft.block.BlockState;
+import net.minecraft.block.Blocks;
+import net.minecraft.block.CropBlock;
+import net.minecraft.entity.ai.pathing.Path;
+import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.entity.ItemEntity;
+import net.minecraft.util.math.Box;
+import java.util.HashSet;
+import java.util.UUID;
+import net.minecraft.item.Items;
+import net.minecraft.item.ItemStack;
+import net.minecraft.registry.tag.BlockTags;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.util.ActionResult;
+import net.minecraft.util.Hand;
+import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.util.hit.HitResult;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.GameRules;
+import net.minecraft.world.RaycastContext;
+import net.minecraft.world.World;
+
+import java.util.Comparator;
+
+final class FlintGather {
+    private static final double REACH_SQ=6.25;
+    private final FlintEntity flint;
+    private BlockPos target;
+    private BlockState expected;
+    private long expires,nextPath,pickUntil;
+    private int work;
+    private BlockPos wheatBed;
+    private net.minecraft.util.Identifier wheatWorld;
+    private boolean autoWheat;
+    private long nextWheatCheck,nextCoalLook,nextCoalRemark;
+    private BlockPos lastCoalOffered;
+    private net.minecraft.util.Identifier lastCoalWorld;
+    private boolean wasSitting,farming,coal;
+    private int toolSlot=-1;
+    private ItemStack coalTool=ItemStack.EMPTY;
+
+    FlintGather(FlintEntity flint){this.flint=flint;}
+    boolean active(){return target!=null;}
+    void writeWheatBed(net.minecraft.nbt.NbtCompound nbt){
+        if(wheatBed==null||wheatWorld==null)return;
+        nbt.putLong("FlintWheatBed",wheatBed.asLong());
+        nbt.putString("FlintWheatWorld",wheatWorld.toString());
+    }
+    void readWheatBed(net.minecraft.nbt.NbtCompound nbt){
+        wheatWorld=net.minecraft.util.Identifier.tryParse(nbt.getString("FlintWheatWorld"));
+        wheatBed=wheatWorld!=null&&nbt.contains("FlintWheatBed",4)?BlockPos.fromLong(nbt.getLong("FlintWheatBed")):null;
+    }
+    private boolean autoWheatSafe(ServerWorld w,PlayerEntity owner,BlockPos pos){
+        return flint.farmerActive()&&flint.automaticWorkEnabled()&&allowed(w,owner,pos)&&!owner.isCreative()
+            &&!owner.isSleeping()&&!owner.isSneaking()&&!owner.isUsingItem()
+            &&owner.currentScreenHandler==owner.playerScreenHandler&&flint.squaredDistanceTo(owner)<=16
+            &&owner.canInteractWithBlockAt(pos,0)&&w.isSkyVisible(pos.up())
+            &&flint.bag().count(Items.WHEAT_SEEDS)>0&&flint.bag().canStoreWhole(new ItemStack(Items.WHEAT))
+            &&reachableCrop(w,pos)&&w.getEntitiesByClass(net.minecraft.entity.mob.HostileEntity.class,
+                flint.getBoundingBox().expand(7),h->h.isAlive()&&(flint.canSee(h)||owner.canSee(h))).isEmpty();
+    }
+    boolean considerWheat(ServerWorld w,PlayerEntity owner){
+        long now=w.getTime();
+        if(wheatBed==null||pickUntil>now||!w.getRegistryKey().getValue().equals(wheatWorld)||now<nextWheatCheck)return false;
+        nextWheatCheck=now+40;
+        if(wheatBed.getSquaredDistance(flint.getPos())>16||!w.isChunkLoaded(wheatBed)||!autoWheatSafe(w,owner,wheatBed))return false;
+        var state=w.getBlockState(wheatBed);
+        if(!state.isOf(Blocks.WHEAT)||!((CropBlock)state.getBlock()).isMature(state))return false;
+        startCrop(w,owner,wheatBed,true);
+        if(active())nextWheatCheck=now+180;
+        return active();
+    }
+
+    boolean clearResourcePick(){boolean had=pickUntil>flint.getWorld().getTime();pickUntil=0;return had;}
+    void armResource(ServerWorld w,PlayerEntity p){
+        if(active()||flint.hasJobOtherThanDeposit()||flint.fetching()){flint.homeLine(p,"flint.gather.busy");return;}
+        for(var f:w.getEntitiesByClass(FlintEntity.class,p.getBoundingBox().expand(10),f->f.isOwner(p)))
+            f.gather().clearResourcePick();
+        pickUntil=w.getTime()+300;
+        flint.homeLine(p,"flint.gather.pick");
+    }
+
+    private static boolean crop(BlockState state){
+        return state.isOf(Blocks.WHEAT)||state.isOf(Blocks.CARROTS)||state.isOf(Blocks.POTATOES);
+    }
+    static boolean resource(BlockState state){
+        return crop(state)||state.isOf(Blocks.COAL_ORE)||state.isOf(Blocks.OAK_LOG)||state.isOf(Blocks.SPRUCE_LOG)
+            ||state.isOf(Blocks.BIRCH_LOG)||state.isOf(Blocks.JUNGLE_LOG)||state.isOf(Blocks.ACACIA_LOG)
+            ||state.isOf(Blocks.DARK_OAK_LOG)||state.isOf(Blocks.MANGROVE_LOG)||state.isOf(Blocks.CHERRY_LOG);
+    }
+    static ActionResult markResource(PlayerEntity p,World w,Hand hand,BlockHitResult hit){
+        if(hand!=Hand.MAIN_HAND||!p.isAlive()||p.isSpectator()||p.isCreative())return ActionResult.PASS;
+        var pos=hit.getBlockPos();
+        var state=w.getBlockState(pos);
+        if(!resource(state))return ActionResult.PASS;
+        if(w instanceof ServerWorld s&&FlintConstruction.local(s)&&p.canInteractWithBlockAt(pos,0)){
+            var armed=w.getEntitiesByClass(FlintEntity.class,p.getBoundingBox().expand(5),
+                f->f.isAlive()&&f.isOwner(p)&&f.squaredDistanceTo(p)<=25&&f.gather().pickUntil>w.getTime())
+                .stream().min(Comparator.comparingDouble(p::squaredDistanceTo));
+            if(armed.isPresent()){
+                var gather=armed.get().gather();gather.clearResourcePick();
+                if(crop(state))gather.startCrop(s,p,pos);else if(state.isOf(Blocks.COAL_ORE))gather.startCoal(s,p,pos);else gather.start(s,p,pos);
+                return ActionResult.CONSUME;
+            }
+        }
+        return ActionResult.PASS;
+    }
+
+    // One deliberate request, with the crop itself as the scope. No row sweep.
+    static ActionResult markWheat(PlayerEntity p,World w,Hand hand,BlockHitResult hit){
+        if(hand!=Hand.MAIN_HAND||!p.isAlive()||p.isSpectator()||p.isCreative()
+            ||!w.getBlockState(hit.getBlockPos()).isOf(Blocks.WHEAT))return ActionResult.PASS;
+        var pos=hit.getBlockPos();
+        if(!p.getMainHandStack().isOf(Items.WOODEN_HOE))return ActionResult.PASS;
+        var actor=w.getEntitiesByClass(FlintEntity.class,p.getBoundingBox().expand(5),
+            f->f.isAlive()&&f.isOwner(p)&&f.squaredDistanceTo(p)<=25).stream()
+            .min(Comparator.comparingDouble(p::squaredDistanceTo));
+        if(actor.isEmpty())return ActionResult.PASS;
+        if(w.isClient)return ActionResult.SUCCESS; // Send the click even if hoe has no vanilla use on the crop.
+        if(!(w instanceof ServerWorld s)||!FlintConstruction.local(s)||!p.canInteractWithBlockAt(pos,0))return ActionResult.PASS;
+        actor.get().gather().startCrop(s,p,pos);
+        return ActionResult.CONSUME;
+    }
+    private void startCrop(ServerWorld w,PlayerEntity p,BlockPos pos){startCrop(w,p,pos,false);}
+    private void startCrop(ServerWorld w,PlayerEntity p,BlockPos pos,boolean automatic){
+        if(active()||flint.scouting()||flint.construction().active()||flint.midHop()||flint.isGuidingHome()||flint.fetching()){
+            flint.homeLine(p,"flint.gather.busy");return;
+        }
+        var state=w.getBlockState(pos);
+        if(!crop(state)||!((CropBlock)state.getBlock()).isMature(state)){flint.homeLine(p,"flint.farm.immature");return;}
+        if(!allowed(w,p,pos)||!w.getGameRules().getBoolean(GameRules.DO_TILE_DROPS)
+            ||!w.getBlockState(pos.down()).isOf(Blocks.FARMLAND)||w.hasRain(pos.up())){
+            flint.homeLine(p,"flint.farm.unreachable");return;
+        }
+        if(state.isOf(Blocks.WHEAT)&&flint.bag().count(Items.WHEAT_SEEDS)<1){flint.homeLine(p,"flint.farm.need_seed");return;}
+        wasSitting=flint.isSitting();flint.prepareGather();
+        target=pos.toImmutable();expected=state;expires=w.getTime()+180;nextPath=0;work=0;farming=true;autoWheat=automatic;
+        if(!automatic)flint.homeLine(p,"flint.farm.start");
+    }
+    private boolean reachableCrop(ServerWorld w,BlockPos pos){
+        return flint.isOnGround()&&flint.getEyePos().squaredDistanceTo(Vec3d.ofCenter(pos))<=12.25
+            &&!flint.getBoundingBox().intersects(new Box(pos))&&seesCrop(w,flint.getEyePos(),pos);
+    }
+    private boolean seesCrop(ServerWorld w,Vec3d eye,BlockPos pos){
+        var hit=w.raycast(new RaycastContext(eye,Vec3d.ofCenter(pos),
+            RaycastContext.ShapeType.OUTLINE,RaycastContext.FluidHandling.NONE,flint));
+        return hit.getType()==HitResult.Type.BLOCK&&hit.getBlockPos().equals(pos);
+    }
+    private boolean safeCropFoot(ServerWorld w,BlockPos pos){
+        if(!w.isChunkLoaded(pos)||!w.getWorldBorder().contains(pos))return false;
+        var floor=w.getBlockState(pos.down());
+        return w.getBlockState(pos).isAir()&&w.getBlockState(pos.up()).isAir()
+            &&floor.getFluidState().isEmpty()&&!floor.isOf(Blocks.FARMLAND)&&!floor.isOf(Blocks.MAGMA_BLOCK)
+            &&floor.isSideSolidFullSquare(w,pos.down(),Direction.UP);
+    }
+    private boolean routeToCrop(ServerWorld w){
+        Path best=null;
+        int y=flint.getBlockY();
+        // Short walk around the plot on level solid ground. Never route through plants or over furrows.
+        for(int dx=-2;dx<=2;dx++)for(int dz=-2;dz<=2;dz++){
+            if(Math.abs(dx)+Math.abs(dz)>2||(dx==0&&dz==0))continue;
+            BlockPos foot=new BlockPos(target.getX()+dx,y,target.getZ()+dz);
+            var eye=Vec3d.ofBottomCenter(foot).add(0,flint.getStandingEyeHeight(),0);
+            if(!safeCropFoot(w,foot)||eye.squaredDistanceTo(Vec3d.ofCenter(target))>12.25||!seesCrop(w,eye,target))continue;
+            var path=flint.getNavigation().findPathTo(foot,0);
+            if(path==null||!path.reachesTarget()||path.getLength()>12||best!=null&&path.getLength()>=best.getLength())continue;
+            if(safeCropPath(w,path,y,0))best=path;
+        }
+        return best!=null&&flint.getNavigation().startMovingAlong(best,.75);
+    }
+    private boolean safeCropPath(ServerWorld w,Path path,int y,int start){
+        for(int i=start;i<path.getLength();i++){
+            var node=path.getNode(i).getBlockPos();
+            if(node.getY()!=y||!safeCropFoot(w,node))return false;
+            if(i>0){
+                var prev=path.getNode(i-1).getBlockPos();
+                if(prev.getX()!=node.getX()&&prev.getZ()!=node.getZ()
+                    &&(!safeCropFoot(w,new BlockPos(prev.getX(),y,node.getZ()))
+                    ||!safeCropFoot(w,new BlockPos(node.getX(),y,prev.getZ()))))return false;
+            }
+        }
+        return true;
+    }
+    private void cropTick(ServerWorld w,PlayerEntity p,long now){
+        if(autoWheat&&!autoWheatSafe(w,p,target)){stop(w,p,null);return;}
+        if(!allowed(w,p,target)||!p.canInteractWithBlockAt(target,0)||p.isCreative()||flint.squaredDistanceTo(p)>25
+            ||now>=expires||!w.getGameRules().getBoolean(GameRules.DO_TILE_DROPS)||w.hasRain(target.up())
+            ||!w.getBlockState(target).equals(expected)||!w.getBlockState(target.down()).isOf(Blocks.FARMLAND)){
+            stop(w,p,"flint.gather.stopped");return;
+        }
+        if(expected.isOf(Blocks.WHEAT)&&flint.bag().count(Items.WHEAT_SEEDS)<1){stop(w,p,"flint.farm.need_seed");return;}
+        if(!reachableCrop(w,target)){
+            work=0;
+            var path=flint.getNavigation().getCurrentPath();
+            if(path!=null&&!path.isFinished()
+                &&!safeCropPath(w,path,flint.getBlockY(),path.getCurrentNodeIndex())){
+                stop(w,p,"flint.farm.unreachable");return;
+            }
+            if(now>=nextPath&&flint.getNavigation().isIdle()){
+                flint.setSitting(false);
+                nextPath=now+16;
+                if(!routeToCrop(w))stop(w,p,"flint.farm.unreachable");
+            }
+            return;
+        }
+        flint.getNavigation().stop();flint.setSitting(true);
+        flint.getLookControl().lookAt(target.getX()+.5,target.getY()+.4,target.getZ()+.5,45,45);
+        if(work++==0)flint.swingHand(Hand.MAIN_HAND);
+        if(work<13)return;
+
+        // Ask vanilla for the actual harvested crop loot once. Directly replace the mature
+        // block with age zero to avoid duplicate drops or leaving an empty tile on refusal.
+        BlockPos at=target;
+        var drops=Block.getDroppedStacks(expected,w,at,null,flint,ItemStack.EMPTY);
+        boolean wheat=expected.isOf(Blocks.WHEAT);
+        var yield=wheat?Items.WHEAT:expected.isOf(Blocks.CARROTS)?Items.CARROT:Items.POTATO;
+        // Reserve a real, healthy carrot/potato from this harvest; poisoned potatoes cannot replant.
+        var reserved=drops.stream().filter(s->s.isOf(yield)&&!s.isEmpty()).findFirst();
+        var seedling=expected.getBlock().getDefaultState();
+        var autoBag=autoWheat?flint.bag().planWheatHarvest(drops):null;
+        if(autoWheat&&autoBag==null){stop(w,p,null);return;}
+        if(reserved.isEmpty()||!seedling.canPlaceAt(w,at)||!w.setBlockState(at,seedling,Block.NOTIFY_ALL)){
+            stop(w,p,"flint.gather.stopped");return;
+        }
+        if(autoWheat){
+            flint.bag().finishWheatHarvest(autoBag);
+            stop(w,p,null);flint.cropCompleted(w,p,at);return;
+        }
+        if(wheat&&flint.farmerActive()){
+            wheatBed=at.toImmutable();wheatWorld=w.getRegistryKey().getValue();
+        }
+        if(wheat)flint.bag().spend(Items.WHEAT_SEEDS);
+        for(var drop:drops){
+            var stack=drop==reserved.get()&&!wheat?drop.copyWithCount(drop.getCount()-1):drop;
+            if(stack.isEmpty())continue;
+            int stored=flint.bag().store(stack);
+            if(stored<stack.getCount())Block.dropStack(w,at,stack.copyWithCount(stack.getCount()-stored));
+        }
+        stop(w,p,null);flint.cropCompleted(w,p,at);
+    }
+
+    static ActionResult mark(PlayerEntity p,World w,Hand hand,BlockHitResult hit){
+        if(hand!=Hand.MAIN_HAND||!p.isSneaking()||!p.getStackInHand(hand).isOf(Items.STICK)
+           ||!(w instanceof ServerWorld s)||!p.isAlive()||p.isSpectator()||!w.getBlockState(hit.getBlockPos()).isIn(BlockTags.LOGS)
+           ||s.getServer().isDedicated()||s.getServer().getPlayerManager().getCurrentPlayerCount()!=1
+           ||!p.canInteractWithBlockAt(hit.getBlockPos(),0))return ActionResult.PASS;
+        var pos=hit.getBlockPos();
+        var companions=w.getEntitiesByClass(FlintEntity.class,p.getBoundingBox().expand(8),
+            f->f.isAlive()&&f.isOwner(p)&&f.squaredDistanceTo(p)<=64&&f.getBlockPos().getSquaredDistance(pos)<=100);
+        if(companions.isEmpty())return ActionResult.PASS;
+        companions.stream().min(Comparator.comparingDouble(p::squaredDistanceTo)).orElseThrow().gather().start(s,p,pos);
+        return ActionResult.CONSUME;
+    }
+
+    private static boolean allowed(ServerWorld w,PlayerEntity p,BlockPos pos){
+        return p!=null&&p.isAlive()&&!p.isSpectator()&&!w.getServer().isDedicated()
+            &&w.getServer().getPlayerManager().getCurrentPlayerCount()==1
+            &&p.getWorld()==w&&w.getGameRules().getBoolean(GameRules.DO_MOB_GRIEFING)
+            &&w.isChunkLoaded(pos)&&w.getWorldBorder().contains(pos)&&w.canPlayerModifyAt(p,pos)
+            &&p.getAbilities().allowModifyWorld;
+    }
+    private void start(ServerWorld w,PlayerEntity p,BlockPos pos){
+        if(active()||flint.scouting()||flint.construction().active()||flint.midHop()||flint.isGuidingHome()||flint.fetching()){flint.homeLine(p,"flint.gather.busy");return;}
+        var state=w.getBlockState(pos);
+        float hardness=state.getHardness(w,pos);
+        if(!allowed(w,p,pos)||state.hasBlockEntity()||state.isToolRequired()||hardness<=0||hardness>10){
+            flint.homeLine(p,"flint.gather.denied");return;
+        }
+        wasSitting=flint.isSitting();
+        flint.prepareGather();
+        target=pos.toImmutable();expected=state;expires=w.getTime()+320;nextPath=0;work=0;
+        flint.homeLine(p,"flint.gather.start");
+    }
+
+    private static boolean plainPick(ItemStack stack){
+        if(stack.isEmpty()||stack.getMaxDamage()-stack.getDamage()<=1)return false;
+        if(!stack.isOf(Items.WOODEN_PICKAXE)&&!stack.isOf(Items.STONE_PICKAXE)&&!stack.isOf(Items.IRON_PICKAXE))return false;
+        var fresh=stack.copy();fresh.setDamage(0);
+        return FlintBag.plain(fresh);
+    }
+    private boolean coalSafe(ServerWorld w,PlayerEntity p,BlockPos at){
+        if(!allowed(w,p,at)||p.isCreative()||!p.canInteractWithBlockAt(at,0)
+            ||!w.getGameRules().getBoolean(GameRules.DO_TILE_DROPS)
+            ||w.getBlockState(at.up()).getBlock() instanceof net.minecraft.block.FallingBlock)return false;
+        if(at.getY()!=flint.getBlockY()||flint.getBoundingBox().intersects(new Box(at)))return false;
+        for(Direction d:Direction.values()){
+            var side=at.offset(d);
+            if(!w.isChunkLoaded(side)||!w.getFluidState(side).isEmpty())return false;
+        }
+        return w.getEntitiesByClass(net.minecraft.entity.mob.HostileEntity.class,flint.getBoundingBox().expand(7),
+            h->h.isAlive()&&flint.squaredDistanceTo(h)<=49&&(flint.canSee(h)||p.canSee(h))).isEmpty();
+    }
+    boolean considerCoalOffer(ServerWorld w,PlayerEntity owner){
+        long now=w.getTime();
+        if(now<nextCoalLook||now<nextCoalRemark||active()||pickUntil>now)return false;
+        nextCoalLook=now+20;
+        if(!owner.isOnGround()||owner.isSneaking()||owner.isUsingItem()||owner.isCreative()
+            ||owner.currentScreenHandler!=owner.playerScreenHandler||!owner.getMainHandStack().isEmpty()
+            ||!flint.isOnGround()||flint.squaredDistanceTo(owner)>16||!flint.commandAccess(owner)
+            ||!flint.bag().canStoreWhole(new ItemStack(Items.COAL)))return false;
+        boolean tool=false;
+        for(int i=0;i<flint.bag().size();i++)if(plainPick(flint.bag().getStack(i))){tool=true;break;}
+        if(!tool)return false;
+        var world=w.getRegistryKey().getValue();
+        var base=flint.getBlockPos();
+        var forward=owner.getRotationVec(1);
+        var eye=flint.getEyePos();
+        BlockPos best=null;
+        double distance=REACH_SQ;
+        for(int i=-3;i<=3;i++)for(int j=-3;j<=3;j++){
+            var p=base.add(i,0,j);
+            if(!w.isChunkLoaded(p)||!w.getBlockState(p).isOf(Blocks.COAL_ORE))continue;
+            if(world.equals(lastCoalWorld)&&p.equals(lastCoalOffered))continue;
+            var delta=Vec3d.ofCenter(p).subtract(eye);
+            double d=delta.lengthSquared();
+            if(d>distance||Vec3d.ofCenter(p).subtract(owner.getEyePos()).dotProduct(forward)<.25||!coalSafe(w,owner,p))continue;
+            var hit=w.raycast(new RaycastContext(eye,Vec3d.ofCenter(p),RaycastContext.ShapeType.COLLIDER,RaycastContext.FluidHandling.NONE,flint));
+            if(hit.getType()!=HitResult.Type.BLOCK||!hit.getBlockPos().equals(p)||w.getLightLevel(p.offset(hit.getSide()))<4)continue;
+            var view=w.raycast(new RaycastContext(owner.getEyePos(),Vec3d.ofCenter(p),RaycastContext.ShapeType.COLLIDER,RaycastContext.FluidHandling.NONE,owner));
+            if(view.getType()!=HitResult.Type.BLOCK||!view.getBlockPos().equals(p))continue;
+            best=p;distance=d;
+        }
+        if(best==null)return false;
+        lastCoalOffered=best;lastCoalWorld=world;nextCoalRemark=now+480;
+        flint.coalOffer(owner,best);
+        return true;
+    }
+    private void startCoal(ServerWorld w,PlayerEntity p,BlockPos pos){
+        if(active()||flint.hasJobOtherThanDeposit()||flint.fetching()){flint.homeLine(p,"flint.gather.busy");return;}
+        var state=w.getBlockState(pos);
+        if(!state.isOf(Blocks.COAL_ORE)||!coalSafe(w,p,pos)){flint.homeLine(p,"flint.mine.unsafe");return;}
+        int slot=-1;
+        for(int i=0;i<flint.bag().size();i++){
+            if(plainPick(flint.bag().getStack(i))){slot=i;break;}
+        }
+        if(slot<0){flint.homeLine(p,"flint.mine.tool");return;}
+        if(!flint.bag().canStoreWhole(new ItemStack(Items.COAL))){
+            flint.homeLine(p,"flint.mine.full");return;
+        }
+        wasSitting=flint.isSitting();flint.prepareGather();
+        target=pos.toImmutable();expected=state;expires=w.getTime()+200;nextPath=0;work=0;coal=true;
+        toolSlot=slot;coalTool=flint.bag().getStack(slot);
+        flint.homeLine(p,"flint.mine.go");
+    }
+    private boolean coalPath(ServerWorld w,Path path,int from){
+        var y=target.getY();
+        if(path==null||!path.reachesTarget()||path.getLength()>16)return false;
+        for(int i=from;i<path.getLength();i++){
+            var node=path.getNode(i).getBlockPos();
+            if(node.getY()!=y||node.getSquaredDistance(target)>64||!FlintCover.footing(w,node))return false;
+            if(i>from){
+                var prev=path.getNode(i-1).getBlockPos();
+                if(prev.getX()!=node.getX()&&prev.getZ()!=node.getZ()
+                    &&(!FlintCover.footing(w,new BlockPos(prev.getX(),y,node.getZ()))
+                    ||!FlintCover.footing(w,new BlockPos(node.getX(),y,prev.getZ()))))return false;
+            }
+        }
+        return true;
+    }
+    private void coalTick(ServerWorld w,PlayerEntity p,long now){
+        if(!coalSafe(w,p,target)||flint.squaredDistanceTo(p)>49||now>=expires||!w.getBlockState(target).equals(expected)){
+            stop(w,p,"flint.mine.unsafe");return;
+        }
+        if(flint.bag().getStack(toolSlot)!=coalTool||!plainPick(coalTool)){
+            stop(w,p,"flint.mine.tool");return;
+        }
+        if(!flint.bag().canStoreWhole(new ItemStack(Items.COAL))){stop(w,p,"flint.mine.full");return;}
+        var center=Vec3d.ofCenter(target);
+        var nav=flint.getNavigation();
+        if(!flint.isOnGround()||flint.getEyePos().squaredDistanceTo(center)>REACH_SQ||!sees(w)){
+            if(work>0){w.setBlockBreakingInfo(flint.getId(),target,-1);work=0;}
+            var inProgress=nav.getCurrentPath();
+            if(inProgress!=null&&!inProgress.isFinished()&&!coalPath(w,inProgress,inProgress.getCurrentNodeIndex())){
+                stop(w,p,"flint.mine.unsafe");return;
+            }
+            if(now<nextPath||!nav.isIdle())return;
+            nextPath=now+15;
+            Path best=null;
+            for(var d:new Direction[]{Direction.NORTH,Direction.SOUTH,Direction.WEST,Direction.EAST}){
+                var feet=target.offset(d);
+                if(!FlintCover.footing(w,feet))continue;
+                var candidate=nav.findPathTo(feet,0);
+                if(coalPath(w,candidate,0)&&(best==null||candidate.getLength()<best.getLength()))best=candidate;
+            }
+            if(best==null||!nav.startMovingAlong(best,.92))stop(w,p,"flint.mine.unsafe");
+            return;
+        }
+        nav.stop();
+        flint.getLookControl().lookAt(center.x,center.y,center.z,45,35);
+        if(work%8==0)flint.swingHand(Hand.MAIN_HAND);
+        int duration=Math.max(18,(int)Math.ceil(expected.getHardness(w,target)*30/coalTool.getMiningSpeedMultiplier(expected)));
+        if(++work<duration){w.setBlockBreakingInfo(flint.getId(),target,Math.min(9,work*10/duration));return;}
+        // Expect the ordinary vanilla normal-pick yield. Unexpected loot refuses before changing the world.
+        var drops=Block.getDroppedStacks(expected,w,target,null,flint,coalTool);
+        if(drops.size()!=1||!drops.get(0).isOf(Items.COAL)||drops.get(0).getCount()!=1||!FlintBag.plain(drops.get(0))
+            ||!w.breakBlock(target,false,flint)){
+            stop(w,p,"flint.mine.unsafe");return;
+        }
+        coalTool.setDamage(coalTool.getDamage()+1);
+        flint.bag().store(drops.get(0));
+        stop(w,p,null);
+        flint.coalCollected(p);
+    }
+
+    void stop(ServerWorld w,PlayerEntity p,String line){
+        if(!active())return;
+        if(work>0)w.setBlockBreakingInfo(flint.getId(),target,-1);
+        target=null;expected=null;work=0;farming=false;autoWheat=false;coal=false;toolSlot=-1;coalTool=ItemStack.EMPTY;
+        flint.getNavigation().stop();flint.setSitting(wasSitting);
+        if(line!=null)flint.homeLine(p,line);
+    }
+
+    private boolean sees(ServerWorld w){
+        var h=w.raycast(new RaycastContext(flint.getEyePos(),Vec3d.ofCenter(target),
+             RaycastContext.ShapeType.OUTLINE,RaycastContext.FluidHandling.NONE,flint));
+        return h.getType()==HitResult.Type.BLOCK&&h.getBlockPos().equals(target);
+    }
+    private boolean route(ServerWorld w){
+        Path best=null;
+        for(Direction direction:new Direction[]{Direction.NORTH,Direction.EAST,Direction.SOUTH,Direction.WEST}){
+            for(int dy:new int[]{0,-1}){
+                BlockPos feet=target.offset(direction).add(0,dy,0);
+                if(!w.isChunkLoaded(feet)||!w.getBlockState(feet).isAir()||!w.getBlockState(feet.up()).isAir()
+                   ||!w.getBlockState(feet.down()).isSideSolidFullSquare(w,feet.down(),Direction.UP))continue;
+                var next=flint.getNavigation().findPathTo(feet,0);
+                if(next!=null&&next.reachesTarget()&&(best==null||next.getLength()<best.getLength()))best=next;
+            }
+        }
+        return best!=null&&flint.getNavigation().startMovingAlong(best,.94);
+    }
+
+    void tick(ServerWorld w,PlayerEntity p){
+        if(!active())return;
+        long now=w.getTime();
+        if(farming){cropTick(w,p,now);return;}
+        if(coal){coalTick(w,p,now);return;}
+        if(!allowed(w,p,target)||flint.squaredDistanceTo(p)>100||now>=expires||!w.getBlockState(target).equals(expected)){
+            stop(w,p,"flint.gather.stopped");return;
+        }
+        if(flint.getEyePos().squaredDistanceTo(Vec3d.ofCenter(target))>REACH_SQ||!sees(w)){
+            if(work>0){w.setBlockBreakingInfo(flint.getId(),target,-1);work=0;}
+            if(now>=nextPath&&flint.getNavigation().isIdle()){
+                nextPath=now+16;
+                if(!route(w))stop(w,p,"flint.gather.blocked");
+            }
+            return;
+        }
+        flint.getNavigation().stop();
+        flint.getLookControl().lookAt(target.getX()+.5,target.getY()+.5,target.getZ()+.5,45,45);
+        int needed=(int)Math.ceil(expected.getHardness(w,target)*30);
+        if(work%7==0)flint.swingHand(Hand.MAIN_HAND);
+        ++work;
+        if(work<needed){w.setBlockBreakingInfo(flint.getId(),target,Math.min(9,work*10/needed));return;}
+        // Real hand-break and vanilla loot: no injected items and the gamerule/loot table decide the drop.
+        var area=new Box(target).expand(1);
+        var item=expected.getBlock().asItem();
+        var existing=new HashSet<UUID>();
+        for(var e:w.getEntitiesByClass(ItemEntity.class,area,e->true))existing.add(e.getUuid());
+        boolean changed=w.breakBlock(target,true,flint);
+        int collected=0;
+        if(changed){
+            for(var drop:w.getEntitiesByClass(ItemEntity.class,area,e->e.isAlive()&&!existing.contains(e.getUuid()))){
+                var stack=drop.getStack();
+                if(!stack.isOf(item)||!FlintBag.plain(stack))continue;
+                int n=flint.bag().store(stack);
+                if(n==0)continue;
+                collected+=n;
+                if(n==stack.getCount())drop.discard();
+                else drop.setStack(stack.copyWithCount(stack.getCount()-n));
+            }
+        }
+        stop(w,p,!changed?"flint.gather.stopped":collected>0?"flint.bag.collected":"flint.gather.done");
+        if(collected>0)flint.construction().useNewLog(w,p,item);
+    }
+}
