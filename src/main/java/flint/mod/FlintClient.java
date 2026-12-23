@@ -30,7 +30,10 @@ public final class FlintClient implements ClientModInitializer {
             }
             return net.minecraft.util.ActionResult.PASS;
         });
-        net.fabricmc.fabric.api.event.player.UseEntityCallback.EVENT.register((player,world,hand,target,hit)->{
+        // Before mods that also use Shift + right click on creatures, such as those that carry them.
+        var first=FlintMod.id("first");
+        net.fabricmc.fabric.api.event.player.UseEntityCallback.EVENT.addPhaseOrdering(first,net.fabricmc.fabric.api.event.Event.DEFAULT_PHASE);
+        net.fabricmc.fabric.api.event.player.UseEntityCallback.EVENT.register(first,(player,world,hand,target,hit)->{
             if(!world.isClient||hand!=net.minecraft.util.Hand.MAIN_HAND||player.isSpectator()||!player.isSneaking()
                 ||!(target instanceof FlintEntity flint)||!flint.isAlive()||!flint.isOwner(player))return net.minecraft.util.ActionResult.PASS;
             var mc=net.minecraft.client.MinecraftClient.getInstance();

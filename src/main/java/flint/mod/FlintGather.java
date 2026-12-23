@@ -14,6 +14,7 @@ import net.minecraft.item.Items;
 import net.minecraft.item.ItemStack;
 import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.server.world.ServerWorld;
+import net.minecraft.text.Text;
 import net.minecraft.util.ActionResult;
 import net.minecraft.util.Hand;
 import net.minecraft.util.hit.BlockHitResult;
@@ -43,6 +44,15 @@ final class FlintGather {
     private boolean wasSitting,farming,coal;
     private int toolSlot=-1;
     private ItemStack coalTool=ItemStack.EMPTY;
+    /** One request covers the connected vein, but never more than this many blocks. */
+    static final int MAX_VEIN=12;
+    private int veinMined;
+    /** Remaining logs of the tree being felled, lowest first. */
+    private final java.util.ArrayList<BlockPos> tree=new java.util.ArrayList<>();
+    private static final double TREE_REACH_SQ=100;
+    private BlockPos treeRoot;
+    private Block treeBlock;
+    private int treeCut;
 
     FlintGather(FlintEntity flint){this.flint=flint;}
     boolean active(){return target!=null;}
@@ -88,10 +98,34 @@ final class FlintGather {
     private static boolean crop(BlockState state){
         return state.isOf(Blocks.WHEAT)||state.isOf(Blocks.CARROTS)||state.isOf(Blocks.POTATOES);
     }
+    /** Usual drop of a supported ore, or null for any other block. */
+    static net.minecraft.item.Item product(BlockState s){
+        if(s.isOf(Blocks.COAL_ORE)||s.isOf(Blocks.DEEPSLATE_COAL_ORE))return Items.COAL;
+        if(s.isOf(Blocks.IRON_ORE)||s.isOf(Blocks.DEEPSLATE_IRON_ORE))return Items.RAW_IRON;
+        if(s.isOf(Blocks.COPPER_ORE)||s.isOf(Blocks.DEEPSLATE_COPPER_ORE))return Items.RAW_COPPER;
+        if(s.isOf(Blocks.GOLD_ORE)||s.isOf(Blocks.DEEPSLATE_GOLD_ORE))return Items.RAW_GOLD;
+        if(s.isOf(Blocks.REDSTONE_ORE)||s.isOf(Blocks.DEEPSLATE_REDSTONE_ORE))return Items.REDSTONE;
+        if(s.isOf(Blocks.LAPIS_ORE)||s.isOf(Blocks.DEEPSLATE_LAPIS_ORE))return Items.LAPIS_LAZULI;
+        if(s.isOf(Blocks.DIAMOND_ORE)||s.isOf(Blocks.DEEPSLATE_DIAMOND_ORE))return Items.DIAMOND;
+        if(s.isOf(Blocks.EMERALD_ORE)||s.isOf(Blocks.DEEPSLATE_EMERALD_ORE))return Items.EMERALD;
+        if(s.isOf(Blocks.NETHER_QUARTZ_ORE))return Items.QUARTZ;
+        if(s.isOf(Blocks.NETHER_GOLD_ORE))return Items.GOLD_NUGGET;
+        return null;
+    }
+    private static final net.minecraft.registry.tag.TagKey<Block> ORES=net.minecraft.registry.tag.TagKey.of(
+        net.minecraft.registry.RegistryKeys.BLOCK,net.minecraft.util.Identifier.of("c","ores"));
+    /** Vanilla ores, plus whatever other mods put in the shared c:ores tag. */
+    static boolean ore(BlockState s){return product(s)!=null||s.isIn(ORES);}
+    private static boolean sameOre(BlockState a,BlockState b){
+        return a.isOf(b.getBlock())||product(a)!=null&&product(a)==product(b);
+    }
+    private boolean room(BlockState ore){
+        var item=product(ore);
+        // The drop of a modded ore is unknown in advance, so ask for a free slot.
+        return item==null?flint.bag().hasFreeSlot():flint.bag().canStoreWhole(new ItemStack(item));
+    }
     static boolean resource(BlockState state){
-        return crop(state)||state.isOf(Blocks.COAL_ORE)||state.isOf(Blocks.OAK_LOG)||state.isOf(Blocks.SPRUCE_LOG)
-            ||state.isOf(Blocks.BIRCH_LOG)||state.isOf(Blocks.JUNGLE_LOG)||state.isOf(Blocks.ACACIA_LOG)
-            ||state.isOf(Blocks.DARK_OAK_LOG)||state.isOf(Blocks.MANGROVE_LOG)||state.isOf(Blocks.CHERRY_LOG);
+        return crop(state)||ore(state)||state.isIn(BlockTags.LOGS);
     }
     static ActionResult markResource(PlayerEntity p,World w,Hand hand,BlockHitResult hit){
         if(hand!=Hand.MAIN_HAND||!p.isAlive()||p.isSpectator()||p.isCreative())return ActionResult.PASS;
@@ -104,7 +138,7 @@ final class FlintGather {
                 .stream().min(Comparator.comparingDouble(p::squaredDistanceTo));
             if(armed.isPresent()){
                 var gather=armed.get().gather();gather.clearResourcePick();
-                if(crop(state))gather.startCrop(s,p,pos);else if(state.isOf(Blocks.COAL_ORE))gather.startCoal(s,p,pos);else gather.start(s,p,pos);
+                if(crop(state))gather.startCrop(s,p,pos);else if(ore(state))gather.startCoal(s,p,pos);else gather.start(s,p,pos);
                 return ActionResult.CONSUME;
             }
         }
@@ -264,7 +298,7 @@ final class FlintGather {
             &&w.isChunkLoaded(pos)&&w.getWorldBorder().contains(pos)&&w.canPlayerModifyAt(p,pos)
             &&p.getAbilities().allowModifyWorld;
     }
-    private void start(ServerWorld w,PlayerEntity p,BlockPos pos){
+    void start(ServerWorld w,PlayerEntity p,BlockPos pos){
         if(active()||flint.scouting()||flint.construction().active()||flint.midHop()||flint.isGuidingHome()||flint.fetching()){flint.homeLine(p,"flint.gather.busy");return;}
         var state=w.getBlockState(pos);
         float hardness=state.getHardness(w,pos);
@@ -274,20 +308,22 @@ final class FlintGather {
         wasSitting=flint.isSitting();
         flint.prepareGather();
         target=pos.toImmutable();expected=state;expires=w.getTime()+320;nextPath=0;work=0;
+        treeBlock=state.getBlock();treeCut=0;
+        tree.clear();tree.addAll(FlintTree.of(w,target));tree.remove(target);
+        treeRoot=tree.isEmpty()?null:tree.getFirst().getY()<target.getY()?tree.getFirst():target;
         flint.homeLine(p,"flint.gather.start");
     }
 
-    private static boolean plainPick(ItemStack stack){
+    private static boolean usablePick(ItemStack stack,BlockState ore){
         if(stack.isEmpty()||stack.getMaxDamage()-stack.getDamage()<=1)return false;
-        if(!stack.isOf(Items.WOODEN_PICKAXE)&&!stack.isOf(Items.STONE_PICKAXE)&&!stack.isOf(Items.IRON_PICKAXE))return false;
-        var fresh=stack.copy();fresh.setDamage(0);
-        return FlintBag.plain(fresh);
+        return (stack.getItem() instanceof net.minecraft.item.PickaxeItem||stack.isIn(net.minecraft.registry.tag.ItemTags.PICKAXES))&&stack.isSuitableFor(ore);
     }
     private boolean coalSafe(ServerWorld w,PlayerEntity p,BlockPos at){
         if(!allowed(w,p,at)||p.isCreative()||!p.canInteractWithBlockAt(at,0)
             ||!w.getGameRules().getBoolean(GameRules.DO_TILE_DROPS)
             ||w.getBlockState(at.up()).getBlock() instanceof net.minecraft.block.FallingBlock)return false;
-        if(at.getY()!=flint.getBlockY()||flint.getBoundingBox().intersects(new Box(at)))return false;
+        int rise=at.getY()-flint.getBlockY();
+        if(rise<0||rise>2||flint.getBoundingBox().intersects(new Box(at)))return false;
         for(Direction d:Direction.values()){
             var side=at.offset(d);
             if(!w.isChunkLoaded(side)||!w.getFluidState(side).isEmpty())return false;
@@ -302,19 +338,18 @@ final class FlintGather {
         if(!owner.isOnGround()||owner.isSneaking()||owner.isUsingItem()||owner.isCreative()
             ||owner.currentScreenHandler!=owner.playerScreenHandler||!owner.getMainHandStack().isEmpty()
             ||!flint.isOnGround()||flint.squaredDistanceTo(owner)>16||!flint.commandAccess(owner)
-            ||!flint.bag().canStoreWhole(new ItemStack(Items.COAL)))return false;
-        boolean tool=false;
-        for(int i=0;i<flint.bag().size();i++)if(plainPick(flint.bag().getStack(i))){tool=true;break;}
-        if(!tool)return false;
+            )return false;
         var world=w.getRegistryKey().getValue();
         var base=flint.getBlockPos();
         var forward=owner.getRotationVec(1);
         var eye=flint.getEyePos();
         BlockPos best=null;
         double distance=REACH_SQ;
-        for(int i=-3;i<=3;i++)for(int j=-3;j<=3;j++){
-            var p=base.add(i,0,j);
-            if(!w.isChunkLoaded(p)||!w.getBlockState(p).isOf(Blocks.COAL_ORE))continue;
+        for(int i=-3;i<=3;i++)for(int j=-3;j<=3;j++)for(int k=0;k<=2;k++){
+            var p=base.add(i,k,j);
+            if(!w.isChunkLoaded(p))continue;
+            var ore=w.getBlockState(p);
+            if(!ore(ore)||!room(ore)||pickSlot(ore)<0)continue;
             if(world.equals(lastCoalWorld)&&p.equals(lastCoalOffered))continue;
             var delta=Vec3d.ofCenter(p).subtract(eye);
             double d=delta.lengthSquared();
@@ -330,25 +365,31 @@ final class FlintGather {
         flint.coalOffer(owner,best);
         return true;
     }
-    private void startCoal(ServerWorld w,PlayerEntity p,BlockPos pos){
+    private int pickSlot(BlockState ore){
+        for(int i=0;i<flint.bag().size();i++)if(usablePick(flint.bag().getStack(i),ore))return i;
+        return -1;
+    }
+    boolean canMine(ServerWorld w,PlayerEntity p,BlockPos pos){
+        var state=w.getBlockState(pos);
+        return ore(state)&&coalSafe(w,p,pos)&&flint.squaredDistanceTo(p)<=49;
+    }
+    void startCoal(ServerWorld w,PlayerEntity p,BlockPos pos){
         if(active()||flint.hasJobOtherThanDeposit()||flint.fetching()){flint.homeLine(p,"flint.gather.busy");return;}
         var state=w.getBlockState(pos);
-        if(!state.isOf(Blocks.COAL_ORE)||!coalSafe(w,p,pos)){flint.homeLine(p,"flint.mine.unsafe");return;}
-        int slot=-1;
-        for(int i=0;i<flint.bag().size();i++){
-            if(plainPick(flint.bag().getStack(i))){slot=i;break;}
-        }
+        if(!ore(state)||!coalSafe(w,p,pos)){flint.homeLine(p,"flint.mine.unsafe");return;}
+        int slot=pickSlot(state);
         if(slot<0){flint.homeLine(p,"flint.mine.tool");return;}
-        if(!flint.bag().canStoreWhole(new ItemStack(Items.COAL))){
+        if(!room(state)){
             flint.homeLine(p,"flint.mine.full");return;
         }
         wasSitting=flint.isSitting();flint.prepareGather();
         target=pos.toImmutable();expected=state;expires=w.getTime()+200;nextPath=0;work=0;coal=true;
         toolSlot=slot;coalTool=flint.bag().getStack(slot);
-        flint.homeLine(p,"flint.mine.go");
+        veinMined=0;
+        flint.homeLine(p,Text.translatable("flint.mine.go",state.getBlock().getName()));
     }
     private boolean coalPath(ServerWorld w,Path path,int from){
-        var y=target.getY();
+        var y=flint.getBlockY();
         if(path==null||!path.reachesTarget()||path.getLength()>16)return false;
         for(int i=from;i<path.getLength();i++){
             var node=path.getNode(i).getBlockPos();
@@ -363,31 +404,32 @@ final class FlintGather {
         return true;
     }
     private void coalTick(ServerWorld w,PlayerEntity p,long now){
-        if(!coalSafe(w,p,target)||flint.squaredDistanceTo(p)>49||now>=expires||!w.getBlockState(target).equals(expected)){
-            stop(w,p,"flint.mine.unsafe");return;
+        if(!coalSafe(w,p,target)||flint.squaredDistanceTo(p)>49||now>=expires||!w.getBlockState(target).isOf(expected.getBlock())){
+            endOre(w,p,"flint.mine.unsafe");return;
         }
-        if(flint.bag().getStack(toolSlot)!=coalTool||!plainPick(coalTool)){
-            stop(w,p,"flint.mine.tool");return;
+        if(flint.bag().getStack(toolSlot)!=coalTool||!usablePick(coalTool,expected)){
+            endOre(w,p,"flint.mine.tool");return;
         }
-        if(!flint.bag().canStoreWhole(new ItemStack(Items.COAL))){stop(w,p,"flint.mine.full");return;}
+        if(!room(expected)){endOre(w,p,"flint.mine.full");return;}
         var center=Vec3d.ofCenter(target);
         var nav=flint.getNavigation();
         if(!flint.isOnGround()||flint.getEyePos().squaredDistanceTo(center)>REACH_SQ||!sees(w)){
             if(work>0){w.setBlockBreakingInfo(flint.getId(),target,-1);work=0;}
             var inProgress=nav.getCurrentPath();
             if(inProgress!=null&&!inProgress.isFinished()&&!coalPath(w,inProgress,inProgress.getCurrentNodeIndex())){
-                stop(w,p,"flint.mine.unsafe");return;
+                endOre(w,p,"flint.mine.unsafe");return;
             }
             if(now<nextPath||!nav.isIdle())return;
             nextPath=now+15;
             Path best=null;
             for(var d:new Direction[]{Direction.NORTH,Direction.SOUTH,Direction.WEST,Direction.EAST}){
-                var feet=target.offset(d);
+                var side=target.offset(d);
+                var feet=new BlockPos(side.getX(),flint.getBlockY(),side.getZ());
                 if(!FlintCover.footing(w,feet))continue;
                 var candidate=nav.findPathTo(feet,0);
                 if(coalPath(w,candidate,0)&&(best==null||candidate.getLength()<best.getLength()))best=candidate;
             }
-            if(best==null||!nav.startMovingAlong(best,.92))stop(w,p,"flint.mine.unsafe");
+            if(best==null||!nav.startMovingAlong(best,.92))endOre(w,p,"flint.mine.unsafe");
             return;
         }
         nav.stop();
@@ -395,22 +437,48 @@ final class FlintGather {
         if(work%8==0)flint.swingHand(Hand.MAIN_HAND);
         int duration=Math.max(18,(int)Math.ceil(expected.getHardness(w,target)*30/coalTool.getMiningSpeedMultiplier(expected)));
         if(++work<duration){w.setBlockBreakingInfo(flint.getId(),target,Math.min(9,work*10/duration));return;}
-        // Expect the ordinary vanilla normal-pick yield. Unexpected loot refuses before changing the world.
+        // Vanilla loot for this exact pick, so Fortune and Silk Touch behave as they do for a player.
         var drops=Block.getDroppedStacks(expected,w,target,null,flint,coalTool);
-        if(drops.size()!=1||!drops.get(0).isOf(Items.COAL)||drops.get(0).getCount()!=1||!FlintBag.plain(drops.get(0))
-            ||!w.breakBlock(target,false,flint)){
-            stop(w,p,"flint.mine.unsafe");return;
+        BlockPos mined=target;
+        var ore=expected;
+        if(!w.breakBlock(mined,false,flint)){endOre(w,p,"flint.mine.unsafe");return;}
+        ore.onStacksDropped(w,mined,coalTool,true); // Experience orbs, as for the owner.
+        coalTool.damage(1,w,null,item->{});
+        for(var drop:drops){
+            int stored=flint.bag().store(drop);
+            if(stored<drop.getCount())Block.dropStack(w,mined,drop.copyWithCount(drop.getCount()-stored));
         }
-        coalTool.setDamage(coalTool.getDamage()+1);
-        flint.bag().store(drops.get(0));
-        stop(w,p,null);
-        flint.coalCollected(p);
+        flint.bag().markDirty();
+        veinMined++;
+        BlockPos next=veinMined<MAX_VEIN&&usablePick(coalTool,ore)&&room(ore)?nextInVein(w,p,mined,ore):null;
+        if(next==null){endOre(w,p,null);return;}
+        target=next;expected=w.getBlockState(next);work=0;nextPath=0;expires=now+200;
+    }
+    private static Text oreName(BlockState ore){return ore.getBlock().getName();}
+    /** After at least one block, stopping early is still a success worth reporting. */
+    private void endOre(ServerWorld w,PlayerEntity p,String problem){
+        int mined=veinMined;
+        var name=oreName(expected);
+        stop(w,p,mined>0?null:problem);
+        if(mined>0)flint.oreCollected(p,name,mined);
+    }
+    /** Closest touching block of the same ore that is safe to take from the current floor. */
+    private BlockPos nextInVein(ServerWorld w,PlayerEntity p,BlockPos from,BlockState ore){
+        BlockPos best=null;
+        double nearest=Double.MAX_VALUE;
+        for(var pos:BlockPos.iterate(from.add(-1,-1,-1),from.add(1,1,1))){
+            var state=w.getBlockState(pos);
+            if(!ore(state)||!sameOre(state,ore)||!usablePick(coalTool,state)||!coalSafe(w,p,pos))continue;
+            double d=flint.getEyePos().squaredDistanceTo(Vec3d.ofCenter(pos));
+            if(d<nearest){best=pos.toImmutable();nearest=d;}
+        }
+        return best;
     }
 
     void stop(ServerWorld w,PlayerEntity p,String line){
         if(!active())return;
         if(work>0)w.setBlockBreakingInfo(flint.getId(),target,-1);
-        target=null;expected=null;work=0;farming=false;autoWheat=false;coal=false;toolSlot=-1;coalTool=ItemStack.EMPTY;
+        target=null;expected=null;work=0;farming=false;autoWheat=false;coal=false;toolSlot=-1;coalTool=ItemStack.EMPTY;veinMined=0;tree.clear();treeRoot=null;treeCut=0;
         flint.getNavigation().stop();flint.setSitting(wasSitting);
         if(line!=null)flint.homeLine(p,line);
     }
@@ -434,6 +502,24 @@ final class FlintGather {
         return best!=null&&flint.getNavigation().startMovingAlong(best,.94);
     }
 
+    private ItemStack axe(){
+        ItemStack axe=flint.loadout().getStack(4);
+        boolean fits=(axe.getItem() instanceof net.minecraft.item.AxeItem||axe.isIn(net.minecraft.registry.tag.ItemTags.AXES))
+            &&axe.getMaxDamage()-axe.getDamage()>1;
+        return fits?axe:ItemStack.EMPTY;
+    }
+    private void finishTree(ServerWorld w,PlayerEntity p,net.minecraft.item.Item log){
+        int cut=treeCut;
+        BlockPos root=treeRoot;
+        Block sapling=FlintTree.sapling(treeBlock);
+        stop(w,p,null);
+        boolean planted=sapling!=null&&flint.bag().count(sapling.asItem())>0&&w.getBlockState(root).isAir()
+            &&sapling.getDefaultState().canPlaceAt(w,root)&&flint.bag().spend(sapling.asItem())
+            &&w.setBlockState(root,sapling.getDefaultState(),Block.NOTIFY_ALL);
+        flint.homeLine(p,Text.translatable(planted?"flint.tree.replanted":"flint.tree.done",cut));
+        if(log!=null)flint.construction().useNewLog(w,p,log);
+    }
+
     void tick(ServerWorld w,PlayerEntity p){
         if(!active())return;
         long now=w.getTime();
@@ -442,7 +528,10 @@ final class FlintGather {
         if(!allowed(w,p,target)||flint.squaredDistanceTo(p)>100||now>=expires||!w.getBlockState(target).equals(expected)){
             stop(w,p,"flint.gather.stopped");return;
         }
-        if(flint.getEyePos().squaredDistanceTo(Vec3d.ofCenter(target))>REACH_SQ||!sees(w)){
+        // The first log needs a real path; the rest of the same trunk is taken from there.
+        double away=flint.getEyePos().squaredDistanceTo(Vec3d.ofCenter(target));
+        if(treeCut>0?away>TREE_REACH_SQ:away>REACH_SQ||!sees(w)){
+            if(treeCut>0){finishTree(w,p,null);return;}
             if(work>0){w.setBlockBreakingInfo(flint.getId(),target,-1);work=0;}
             if(now>=nextPath&&flint.getNavigation().isIdle()){
                 nextPath=now+16;
@@ -452,7 +541,8 @@ final class FlintGather {
         }
         flint.getNavigation().stop();
         flint.getLookControl().lookAt(target.getX()+.5,target.getY()+.5,target.getZ()+.5,45,45);
-        int needed=(int)Math.ceil(expected.getHardness(w,target)*30);
+        ItemStack axe=axe();
+        int needed=Math.max(8,(int)Math.ceil(expected.getHardness(w,target)*30/(axe.isEmpty()?1:axe.getMiningSpeedMultiplier(expected))));
         if(work%7==0)flint.swingHand(Hand.MAIN_HAND);
         ++work;
         if(work<needed){w.setBlockBreakingInfo(flint.getId(),target,Math.min(9,work*10/needed));return;}
@@ -473,6 +563,17 @@ final class FlintGather {
                 if(n==stack.getCount())drop.discard();
                 else drop.setStack(stack.copyWithCount(stack.getCount()-n));
             }
+        }
+        if(changed&&!axe.isEmpty()){axe.damage(1,w,null,stack->{});flint.loadout().markDirty();}
+        if(changed&&treeRoot!=null){
+            treeCut++;
+            while(!tree.isEmpty()){
+                BlockPos next=tree.removeFirst();
+                if(!w.getBlockState(next).isOf(treeBlock)||!allowed(w,p,next))continue;
+                target=next;expected=w.getBlockState(next);work=0;expires=now+320;
+                return;
+            }
+            finishTree(w,p,item);return;
         }
         stop(w,p,!changed?"flint.gather.stopped":collected>0?"flint.bag.collected":"flint.gather.done");
         if(collected>0)flint.construction().useNewLog(w,p,item);

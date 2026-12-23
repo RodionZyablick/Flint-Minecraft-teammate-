@@ -12,8 +12,13 @@
 *.tmp
 *.jar
 !dist/flint-companion-0.1.0-alpha.63.jar
+!dist/flint-companion-0.1.0-alpha.64.jar
+!dist/flint-companion-0.1.0-alpha.65.jar
+/tools/client-libs/
+__pycache__/
 /tools/*.json
 /tools/*.tiny
 /tools/api-intermediary/
 /tools/api-named/
 /tools/libs/
+/tools/loader-*/

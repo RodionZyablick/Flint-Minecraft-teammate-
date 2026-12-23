@@ -24,6 +24,8 @@ public final class FlintMod implements ModInitializer {
     @Override public void onInitialize() {
         FlintControl.init();
         FlintArrival.init();
+        FlintCatchUp.init();
+        FlintSpeech.init();
         UseBlockCallback.EVENT.register(FlintDeposit::mark);
         UseBlockCallback.EVENT.register((p,w,h,hit)->FlintFetch.suppressPrediction(p,w,h)
             ?net.minecraft.util.ActionResult.SUCCESS:FlintFetch.command(p,w,h)

@@ -53,7 +53,7 @@ final class FlintLoadout implements Inventory {
         if(i>=9)return true;
         if(i<4)return stack.getItem() instanceof ArmorItem armor&&armor.getSlotType()==WORN[i];
         var item=stack.getItem();
-        if(i==4)return item instanceof SwordItem||item instanceof AxeItem||item instanceof BowItem||item instanceof CrossbowItem||item instanceof TridentItem;
+        if(i==4)return FlintGuard.weapon(stack)||item instanceof BowItem||item instanceof CrossbowItem||item instanceof TridentItem;
         return i==5&&item instanceof ShieldItem;
     }
     @Override public void markDirty(){flint.bag().markDirty();}

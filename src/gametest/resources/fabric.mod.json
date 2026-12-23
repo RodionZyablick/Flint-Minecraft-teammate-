@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "flint-gametest",
+  "version": "1.0.0",
+  "name": "Flint game test",
+  "environment": "client",
+  "entrypoints": {"client": ["flint.mod.FlintGameTest"]},
+  "depends": {"flint": "*"}
+}
