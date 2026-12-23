@@ -17,7 +17,9 @@ final class FlintSeek {
     private FlintSeek(){}
 
     static void ore(ServerWorld w,PlayerEntity owner,FlintEntity flint,Item wanted){
-        BlockPos seen=nearest(w,owner,flint,p->FlintSpeech.wanted(w.getBlockState(p),wanted));
+        // Something it can take right now beats something closer that can only be looked at.
+        BlockPos seen=nearest(w,owner,flint,flint,p->FlintSpeech.wanted(w.getBlockState(p),wanted)&&flint.gather().canMine(w,owner,p));
+        if(seen==null)seen=nearest(w,owner,flint,flint,p->FlintSpeech.wanted(w.getBlockState(p),wanted));
         if(seen==null){flint.homeLine(owner,"flint.seek.no_ore");return;}
         if(flint.gather().canMine(w,owner,seen)){flint.gather().startCoal(w,owner,seen);return;}
         Vec3d at=Vec3d.ofCenter(seen);
@@ -28,11 +30,15 @@ final class FlintSeek {
     }
 
     static void tree(ServerWorld w,PlayerEntity owner,FlintEntity flint){
-        BlockPos seen=nearest(w,owner,flint,p->w.getBlockState(p).isIn(BlockTags.LOGS)
-            &&Math.abs(p.getY()-flint.getBlockY())<=1&&owner.squaredDistanceTo(Vec3d.ofCenter(p))<=81
-            &&!FlintTree.of(w,p).isEmpty());
+        BlockPos seen=nearest(w,owner,flint,owner,p->w.getBlockState(p).isIn(BlockTags.LOGS)
+            &&owner.squaredDistanceTo(Vec3d.ofCenter(p))<=81&&lowEnough(w,p));
         if(seen==null)flint.homeLine(owner,"flint.seek.no_tree");
         else flint.gather().start(w,owner,seen);
+    }
+
+    private static boolean lowEnough(ServerWorld w,BlockPos p){
+        var logs=FlintTree.of(w,p);
+        return !logs.isEmpty()&&p.getY()<=logs.getFirst().getY()+1;
     }
 
     static String side(PlayerEntity owner,Vec3d at){
@@ -44,11 +50,11 @@ final class FlintSeek {
         return Math.abs(ahead)>=Math.abs(right)?ahead>0?"ahead":"behind":right>0?"right":"left";
     }
 
-    private static BlockPos nearest(ServerWorld w,PlayerEntity owner,FlintEntity flint,java.util.function.Predicate<BlockPos> fits){
+    private static BlockPos nearest(ServerWorld w,PlayerEntity owner,FlintEntity flint,net.minecraft.entity.LivingEntity from,java.util.function.Predicate<BlockPos> fits){
         BlockPos best=null;
         double nearest=Double.MAX_VALUE;
-        for(var p:BlockPos.iterateOutwards(flint.getBlockPos(),FLAT,HEIGHT,FLAT)){
-            double d=flint.getEyePos().squaredDistanceTo(Vec3d.ofCenter(p));
+        for(var p:BlockPos.iterateOutwards(from.getBlockPos(),FLAT,HEIGHT,FLAT)){
+            double d=from.getEyePos().squaredDistanceTo(Vec3d.ofCenter(p));
             if(d>=nearest||!w.isChunkLoaded(p)||w.getBlockState(p).isAir()||!fits.test(p)
                 ||!sees(w,flint,p)&&!sees(w,owner,p))continue;
             best=p.toImmutable();nearest=d;

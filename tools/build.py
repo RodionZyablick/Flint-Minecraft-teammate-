@@ -28,7 +28,7 @@ JARS = {
     'ecj.jar': 'https://repo.maven.apache.org/maven2/org/eclipse/jdt/ecj/3.40.0/ecj-3.40.0.jar',
 }
 API_MODULES = ('rendering-v1', 'object-builder-api-v1', 'item-group-api-v1', 'api-base', 'resource-loader-v0',
-               'events-interaction-v0', 'networking-api-v1', 'lifecycle-events-v1', 'message-api-v1')
+               'events-interaction-v0', 'networking-api-v1', 'lifecycle-events-v1', 'message-api-v1', 'entity-events-v1')
 
 
 def java(*args):

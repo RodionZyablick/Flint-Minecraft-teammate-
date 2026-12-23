@@ -412,5 +412,12 @@
   "flint.say.praise_1": "Flint: You are not bad yourself!",
   "flint.say.praise_2": "Flint: More! I mean… thanks.",
   "flint.say.help": "Type \"Flint, …\" in chat: come here, follow, wait, stop, home, scout, torch, chop a tree, find iron, go fishing, bag, how are you, good job.",
-  "flint.say.unknown": "Flint: I did not get that. Say \"Flint, help\" to see what I can do."
+  "flint.say.unknown": "Flint: I did not get that. Say \"Flint, help\" to see what I can do.",
+  "flint.menu.pet": "Pet",
+  "flint.menu.play": "Hide and seek",
+  "flint.play.nowhere": "Flint: Nowhere to hide here.",
+  "flint.play.start": "Flint: I hide, you seek!",
+  "flint.play.ready": "Flint: Ready, come and find me!",
+  "flint.play.found": "Flint: You found me!",
+  "flint.play.win": "Flint: I win! Here I am!"
 }

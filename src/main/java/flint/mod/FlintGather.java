@@ -53,6 +53,7 @@ final class FlintGather {
     private BlockPos treeRoot;
     private Block treeBlock;
     private int treeCut;
+    private int nudges;
 
     FlintGather(FlintEntity flint){this.flint=flint;}
     boolean active(){return target!=null;}
@@ -323,7 +324,7 @@ final class FlintGather {
             ||!w.getGameRules().getBoolean(GameRules.DO_TILE_DROPS)
             ||w.getBlockState(at.up()).getBlock() instanceof net.minecraft.block.FallingBlock)return false;
         int rise=at.getY()-flint.getBlockY();
-        if(rise<0||rise>2||flint.getBoundingBox().intersects(new Box(at)))return false;
+        if(rise<-3||rise>5)return false; // How it is reached is decided by the route.
         for(Direction d:Direction.values()){
             var side=at.offset(d);
             if(!w.isChunkLoaded(side)||!w.getFluidState(side).isEmpty())return false;
@@ -371,7 +372,7 @@ final class FlintGather {
     }
     boolean canMine(ServerWorld w,PlayerEntity p,BlockPos pos){
         var state=w.getBlockState(pos);
-        return ore(state)&&coalSafe(w,p,pos)&&flint.squaredDistanceTo(p)<=49;
+        return ore(state)&&coalSafe(w,p,pos)&&flint.squaredDistanceTo(p)<=49&&!spots(w,pos,1).isEmpty();
     }
     void startCoal(ServerWorld w,PlayerEntity p,BlockPos pos){
         if(active()||flint.hasJobOtherThanDeposit()||flint.fetching()){flint.homeLine(p,"flint.gather.busy");return;}
@@ -388,20 +389,30 @@ final class FlintGather {
         veinMined=0;
         flint.homeLine(p,Text.translatable("flint.mine.go",state.getBlock().getName()));
     }
+    /** Works at floor to raised-arm height only, so it never digs away the floor it stands on. */
+    private boolean atWorkingHeight(){
+        int rise=target.getY()-flint.getBlockY();
+        return rise<=2&&!flint.getBoundingBox().intersects(new Box(target))
+            &&(rise>=0||rise==-1&&!flint.getBlockPos().down().equals(target)&&flint.getWorld() instanceof ServerWorld w&&diggable(w,target,flint.getOwner()));
+    }
     private boolean coalPath(ServerWorld w,Path path,int from){
-        var y=flint.getBlockY();
         if(path==null||!path.reachesTarget()||path.getLength()>16)return false;
-        for(int i=from;i<path.getLength();i++){
+        for(int i=Math.max(1,from);i<path.getLength();i++){ // Where it already stands needs no approval.
             var node=path.getNode(i).getBlockPos();
-            if(node.getY()!=y||node.getSquaredDistance(target)>64||!FlintCover.footing(w,node))return false;
-            if(i>from){
+            if(Math.abs(node.getY()-target.getY())>5||node.getSquaredDistance(target)>64||!FlintCover.footing(w,node))return false;
+            if(i>from&&i>0){
                 var prev=path.getNode(i-1).getBlockPos();
-                if(prev.getX()!=node.getX()&&prev.getZ()!=node.getZ()
-                    &&(!FlintCover.footing(w,new BlockPos(prev.getX(),y,node.getZ()))
-                    ||!FlintCover.footing(w,new BlockPos(node.getX(),y,prev.getZ()))))return false;
+                int y=node.getY();
+                if(prev.getY()==y&&prev.getX()!=node.getX()&&prev.getZ()!=node.getZ()
+                    &&(pit(w,new BlockPos(prev.getX(),y,node.getZ()))||pit(w,new BlockPos(node.getX(),y,prev.getZ()))))return false;
             }
         }
         return true;
+    }
+    /** Open space beside a diagonal step with nothing safe right under it. */
+    private static boolean pit(ServerWorld w,BlockPos p){
+        return w.getBlockState(p).getCollisionShape(w,p).isEmpty()&&!FlintCover.footing(w,p)&&!FlintCover.footing(w,p.down())
+            &&!w.getBlockState(p.up()).isSideSolidFullSquare(w,p.up(),Direction.DOWN);
     }
     private void coalTick(ServerWorld w,PlayerEntity p,long now){
         if(!coalSafe(w,p,target)||flint.squaredDistanceTo(p)>49||now>=expires||!w.getBlockState(target).isOf(expected.getBlock())){
@@ -413,7 +424,7 @@ final class FlintGather {
         if(!room(expected)){endOre(w,p,"flint.mine.full");return;}
         var center=Vec3d.ofCenter(target);
         var nav=flint.getNavigation();
-        if(!flint.isOnGround()||flint.getEyePos().squaredDistanceTo(center)>REACH_SQ||!sees(w)){
+        if(!flint.isOnGround()||flint.getEyePos().squaredDistanceTo(center)>REACH_SQ||!atWorkingHeight()||!sees(w)){
             if(work>0){w.setBlockBreakingInfo(flint.getId(),target,-1);work=0;}
             var inProgress=nav.getCurrentPath();
             if(inProgress!=null&&!inProgress.isFinished()&&!coalPath(w,inProgress,inProgress.getCurrentNodeIndex())){
@@ -422,12 +433,11 @@ final class FlintGather {
             if(now<nextPath||!nav.isIdle())return;
             nextPath=now+15;
             Path best=null;
-            for(var d:new Direction[]{Direction.NORTH,Direction.SOUTH,Direction.WEST,Direction.EAST}){
-                var side=target.offset(d);
-                var feet=new BlockPos(side.getX(),flint.getBlockY(),side.getZ());
-                if(!FlintCover.footing(w,feet))continue;
-                var candidate=nav.findPathTo(feet,0);
-                if(coalPath(w,candidate,0)&&(best==null||candidate.getLength()<best.getLength()))best=candidate;
+            var spots=spots(w,target,1);
+            if(nudge(spots))return;
+            for(var spot:spots){
+                var candidate=nav.findPathTo(spot,0);
+                if(coalPath(w,candidate,0)){best=candidate;break;}
             }
             if(best==null||!nav.startMovingAlong(best,.92))endOre(w,p,"flint.mine.unsafe");
             return;
@@ -452,7 +462,7 @@ final class FlintGather {
         veinMined++;
         BlockPos next=veinMined<MAX_VEIN&&usablePick(coalTool,ore)&&room(ore)?nextInVein(w,p,mined,ore):null;
         if(next==null){endOre(w,p,null);return;}
-        target=next;expected=w.getBlockState(next);work=0;nextPath=0;expires=now+200;
+        target=next;expected=w.getBlockState(next);work=0;nextPath=0;expires=now+200;nudges=0;
     }
     private static Text oreName(BlockState ore){return ore.getBlock().getName();}
     /** After at least one block, stopping early is still a success worth reporting. */
@@ -478,28 +488,58 @@ final class FlintGather {
     void stop(ServerWorld w,PlayerEntity p,String line){
         if(!active())return;
         if(work>0)w.setBlockBreakingInfo(flint.getId(),target,-1);
-        target=null;expected=null;work=0;farming=false;autoWheat=false;coal=false;toolSlot=-1;coalTool=ItemStack.EMPTY;veinMined=0;tree.clear();treeRoot=null;treeCut=0;
+        target=null;expected=null;work=0;farming=false;autoWheat=false;coal=false;toolSlot=-1;coalTool=ItemStack.EMPTY;veinMined=0;tree.clear();treeRoot=null;treeCut=0;nudges=0;
         flint.getNavigation().stop();flint.setSitting(wasSitting);
         if(line!=null)flint.homeLine(p,line);
     }
 
-    private boolean sees(ServerWorld w){
-        var h=w.raycast(new RaycastContext(flint.getEyePos(),Vec3d.ofCenter(target),
-             RaycastContext.ShapeType.OUTLINE,RaycastContext.FluidHandling.NONE,flint));
-        return h.getType()==HitResult.Type.BLOCK&&h.getBlockPos().equals(target);
+    private boolean sees(ServerWorld w){return sees(w,flint.getEyePos(),target);}
+    /** Grass, flowers and torches do not hide a block that can be worked on past them. */
+    private static boolean sees(ServerWorld w,Vec3d eye,BlockPos at){
+        // A trunk can be reached between its own branches; ore needs a clear view.
+        boolean trunk=w.getBlockState(at).isIn(BlockTags.LOGS);
+        BlockPos first=net.minecraft.world.BlockView.raycast(eye,Vec3d.ofCenter(at),w,(world,pos)->{
+            var state=world.getBlockState(pos);
+            if(trunk&&state.isIn(BlockTags.LEAVES))return null;
+            var hit=state.getCollisionShape(world,pos).raycast(eye,Vec3d.ofCenter(at),pos);
+            return hit==null?null:pos.toImmutable();
+        },world->null);
+        return at.equals(first);
+    }
+    /** Up to eight free places to work on the block from, nearest first. */
+    private java.util.List<BlockPos> spots(ServerWorld w,BlockPos at,int above){
+        var spots=new java.util.ArrayList<BlockPos>();
+        var owner=flint.getOwner();
+        for(var p:BlockPos.iterate(at.add(-2,-2,-2),at.add(2,above,2))){
+            if(p.getX()==at.getX()&&p.getZ()==at.getZ()||owner!=null&&owner.getBoundingBox().intersects(new Box(p)))continue;
+            if(p.getY()>at.getY()&&!w.getBlockState(at).isIn(BlockTags.LOGS)&&!diggable(w,at,owner))continue;
+            var eye=Vec3d.ofBottomCenter(p).add(0,flint.getStandingEyeHeight(),0);
+            if(FlintCover.footing(w,p)&&eye.squaredDistanceTo(Vec3d.ofCenter(at))<REACH_SQ-.4&&sees(w,eye,at))spots.add(p.toImmutable());
+        }
+        spots.sort(Comparator.comparingDouble(p->p.getSquaredDistance(flint.getPos())));
+        return spots.subList(0,Math.min(8,spots.size()));
+    }
+    /** Ore set in the floor: only over solid ground and never from under somebody. */
+    private static boolean diggable(ServerWorld w,BlockPos at,net.minecraft.entity.LivingEntity owner){
+        return w.getBlockState(at.down()).isSideSolidFullSquare(w,at.down(),Direction.UP)
+            &&(owner==null||!owner.getBoundingBox().intersects(new Box(at.up())));
+    }
+    /** Already on a good block but at its edge: step to the middle instead of looking for a path to itself. */
+    private boolean nudge(java.util.List<BlockPos> spots){
+        var here=flint.getBlockPos();
+        if(!spots.contains(here)||nudges>=3)return false;
+        nudges++;
+        flint.getMoveControl().moveTo(here.getX()+.5,here.getY(),here.getZ()+.5,.9);
+        return true;
     }
     private boolean route(ServerWorld w){
-        Path best=null;
-        for(Direction direction:new Direction[]{Direction.NORTH,Direction.EAST,Direction.SOUTH,Direction.WEST}){
-            for(int dy:new int[]{0,-1}){
-                BlockPos feet=target.offset(direction).add(0,dy,0);
-                if(!w.isChunkLoaded(feet)||!w.getBlockState(feet).isAir()||!w.getBlockState(feet.up()).isAir()
-                   ||!w.getBlockState(feet.down()).isSideSolidFullSquare(w,feet.down(),Direction.UP))continue;
-                var next=flint.getNavigation().findPathTo(feet,0);
-                if(next!=null&&next.reachesTarget()&&(best==null||next.getLength()<best.getLength()))best=next;
-            }
+        var spots=spots(w,target,1);
+        if(nudge(spots))return true;
+        for(var spot:spots){
+            var path=flint.getNavigation().findPathTo(spot,0);
+            if(path!=null&&path.reachesTarget())return flint.getNavigation().startMovingAlong(path,.94);
         }
-        return best!=null&&flint.getNavigation().startMovingAlong(best,.94);
+        return false;
     }
 
     private ItemStack axe(){

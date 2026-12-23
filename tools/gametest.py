@@ -19,7 +19,7 @@ import time
 import build
 from build import FABRIC, MC, ROOT, T
 
-GROUPS = ('recovery,following,worlds', 'guarding,mining', 'talking,fishing,felling,looks')
+GROUPS = ('recovery,following,worlds', 'guarding,mining', 'talking,fishing,felling,looks', 'living')
 # Popular mods want a newer loader than the oldest one Flint supports.
 NEW_LOADER = '0.20.1'
 SYSTEM = {'Windows': 'windows', 'Darwin': 'osx', 'Linux': 'linux'}[platform.system()]
@@ -72,11 +72,13 @@ def loader(new):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--assets', type=Path)
-    parser.add_argument('--only', default='', help='comma-separated groups: recovery,following,worlds,guarding,mining,talking,fishing,felling,looks')
+    parser.add_argument('--only', default='', help='comma-separated groups: recovery,following,worlds,guarding,mining,talking,fishing,felling,looks,living; or wild:SEED and stroll:SEED for a normal world')
     parser.add_argument('--with-mods', action='store_true', help='also load popular mods from Modrinth, see popular_mods.py')
+    parser.add_argument('--pack', action='store_true', help='load exactly what tools/make_pack.py puts into the pack')
     parser.add_argument('--windows', type=int, default=2, help='how many games run at the same time')
     parser.add_argument('--timeout', type=int, default=240)
     opts = parser.parse_args()
+    opts.with_mods |= opts.pack
     build.main()
     version = json.loads((ROOT / 'src/main/resources/fabric.mod.json').read_text('utf-8'))['version']
     name = f'flint-companion-{version}'
@@ -87,7 +89,10 @@ def main():
         libs = [lib for lib in libs if not lib.name.startswith('asm')]
     libs += loader(opts.with_mods)
     mods = (ROOT / f'build/libs/{name}.jar', test, T / 'fabric-api.jar')
-    if opts.with_mods:
+    if opts.pack:
+        import make_pack
+        mods = mods[:2] + tuple(make_pack.pack_mods())
+    elif opts.with_mods:
         import popular_mods
         mods += tuple(popular_mods.fetch())
     groups = opts.only.split('/') if opts.only else GROUPS
@@ -105,13 +110,13 @@ def play(opts, mods, libs, index, only, run):
     for jar in mods:
         shutil.copy(jar, run / 'mods')
     (run / 'options.txt').write_text('\n'.join((
-        'pauseOnLostFocus:false', 'soundCategory_master:0.0', 'onboardAccessibility:false', 'narrator:0', 'maxFps:30',
+        'lang:ru_ru', 'pauseOnLostFocus:false', 'soundCategory_master:0.0', 'onboardAccessibility:false', 'narrator:0', 'maxFps:30',
         'renderDistance:5', 'simulationDistance:5', 'tutorialStep:none', 'skipMultiplayerWarning:true')) + '\n', 'utf-8')
     home = os.environ.get('JAVA_HOME')
     java = str(Path(home, 'bin', 'java')) if home else 'java'
     args = run / 'java.args'
     args.write_text('\n'.join('"' + str(x).replace('\\', '/') + '"' for x in (
-        '-Xmx3g' if opts.with_mods else '-Xmx2g', f'-Dflint.test={only}', *(['-XstartOnFirstThread'] if SYSTEM == 'osx' else []), f'-Dfabric.gameJarPath={T / "mc-client.jar"}',
+        '-Xmx3g' if opts.with_mods else '-Xmx2g', f'-Dflint.test={only.split(":")[0]}', f'-Dflint.seed={only.partition(":")[2] or 1}', *(['-XstartOnFirstThread'] if SYSTEM == 'osx' else []), f'-Dfabric.gameJarPath={T / "mc-client.jar"}',
         '-cp', os.pathsep.join(map(str, libs)), 'net.fabricmc.loader.impl.launch.knot.KnotClient',
         '--username', 'FlintTester', '--version', MC, '--accessToken', '0', '--gameDir', run,
         '--assetsDir', opts.assets or run / 'assets', '--assetIndex', index, '--width', '640', '--height', '360')), 'utf-8')

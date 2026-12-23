@@ -8,7 +8,7 @@ import net.minecraft.network.codec.PacketCodecs;
 import net.minecraft.network.packet.CustomPayload;
 
 final class FlintControl {
-    enum Action { FOLLOW, WAIT, BUILD, STOP, SCOUT, QUIET, TALK, BUILDER, FARMER, HOME, MARK_HOME, DEPOSIT, PICK_RESOURCE, TORCH, TAKE_CHEST, CRAFT_STICKS, CRAFT_PICK, CRAFT_TORCH, FISH }
+    enum Action { FOLLOW, WAIT, BUILD, STOP, SCOUT, QUIET, TALK, BUILDER, FARMER, HOME, MARK_HOME, DEPOSIT, PICK_RESOURCE, TORCH, TAKE_CHEST, CRAFT_STICKS, CRAFT_PICK, CRAFT_TORCH, FISH, PET, PLAY }
     private static final Action[] ACTIONS=Action.values();
     record Command(int entity,int action) implements CustomPayload {
         static final Id<Command> ID=new Id<>(FlintMod.id("command"));

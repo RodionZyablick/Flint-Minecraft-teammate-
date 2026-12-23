@@ -30,7 +30,8 @@ final class FlintActionScreen extends Screen {
         Entry.act("craft_torch",Items.COAL,CRAFT_TORCH)};
     private static final Entry[] CHEST={Entry.act("rad_take",Items.HOPPER,TAKE_CHEST),Entry.act("rad_put",Items.CHEST,DEPOSIT)};
     private static final Entry[] DIALOGUE={Entry.act("talk",Items.PAPER,TALK),Entry.act("quiet",Items.FEATHER,QUIET),
-        Entry.act("fish",Items.FISHING_ROD,FISH)};
+        Entry.act("fish",Items.FISHING_ROD,FISH),
+        Entry.act("pet",Items.HEART_OF_THE_SEA,PET),Entry.act("play",Items.LEATHER_BOOTS,PLAY)};
     private static final Identifier SKIN=FlintMod.id("textures/entity/flint.png");
     private static final Identifier[][] RINGS=new Identifier[7][];
     static {

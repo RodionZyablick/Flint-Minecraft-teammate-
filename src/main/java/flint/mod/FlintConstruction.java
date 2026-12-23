@@ -538,6 +538,7 @@ final class FlintConstruction {
     private static void at(ServerWorld w,double x,double y,double z){
         w.spawnParticles(ParticleTypes.END_ROD,x,y,z,1,0,.07,0,0);
     }
+    void abandon(){if(building){reset();flint.setSitting(false);}}
     private void reset(){
         boolean active=building;
         boolean returnToFollow=assisted;assisted=false;offer=null;

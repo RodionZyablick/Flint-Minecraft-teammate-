@@ -14,6 +14,7 @@
 !dist/flint-companion-0.1.0-alpha.63.jar
 !dist/flint-companion-0.1.0-alpha.64.jar
 !dist/flint-companion-0.1.0-alpha.65.jar
+!dist/flint-companion-0.1.0-alpha.67.jar
 /tools/client-libs/
 __pycache__/
 /tools/*.json

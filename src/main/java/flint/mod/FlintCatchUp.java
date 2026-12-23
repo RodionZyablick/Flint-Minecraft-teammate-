@@ -31,8 +31,9 @@ final class FlintCatchUp {
     /** Closer than this, only a companion that has made no progress is moved. */
     static final double STUCK_SQ=100;
     static final int STUCK_TICKS=80;
+    private static final double VISIBLE_JUMP_SQ=1024;
 
-    private static final int RECALLS=5, RECALL_PERIOD=40;
+    private static final int RECALLS=15, RECALL_PERIOD=40;
 
     /** Last known place of a follower. Its chunk can unload before the first check after a long jump. */
     private static final class Trail {
@@ -64,10 +65,19 @@ final class FlintCatchUp {
                 f->owner.getUuid().equals(f.getOwnerUuid())));
             for(FlintEntity flint:companions){
                 seen.add(flint.getUuid());
-                // A chunk that stopped ticking cannot end the fishing by itself.
-                if(flint.getWorld()!=owner.getWorld()||flint.squaredDistanceTo(owner)>FAR_SQ)flint.fishing().stop(null,null);
-                if(!flint.isAlive()||!flint.freeToFollow()){TRAILS.remove(flint.getUuid());continue;}
+                // A busy one is remembered too: once the owner is gone, the job is dropped and it follows.
+                if(!flint.isAlive()||flint.staysBehind()){TRAILS.remove(flint.getUuid());continue;}
                 TRAILS.put(flint.getUuid(),new Trail(world,flint.getBlockPos()));
+                // Loaded but frozen at the edge of the world, he could never finish the job by himself.
+                if(flint.getWorld()!=owner.getWorld()||flint.squaredDistanceTo(owner)>FAR_SQ)flint.dropWork(world);
+                if(flint.isInLava()&&flint.getWorld()==owner.getWorld()){ // Cat reflexes: better a singed tail than a lost friend.
+                    Vec3d from=flint.getPos();
+                    flint.dropWork(world);bring(flint,owner);
+                    // "In lava" is only refreshed on his next tick, so judge by whether he has moved.
+                    if(flint.getPos().squaredDistanceTo(from)>1)flint.extinguish();
+                    continue;
+                }
+                if(!flint.freeToFollow())continue;
                 if(flint.catchUp().needed(flint,owner,world.getTime()))bring(flint,owner);
             }
         }
@@ -81,9 +91,13 @@ final class FlintCatchUp {
             if(seen.contains(entry.getKey())||server.getTicks()<trail.nextRecall)return false;
             if(trail.recalls++>=RECALLS)return true;
             trail.nextRecall=server.getTicks()+RECALL_PERIOD;
-            trail.world.getChunkManager().addTicket(ChunkTicketType.PORTAL,new ChunkPos(trail.pos),3,trail.pos);
+            wake(trail.world,trail.pos);
             return false;
         });
+    }
+
+    private static void wake(ServerWorld world,BlockPos pos){
+        world.getChunkManager().addTicket(ChunkTicketType.PORTAL,new ChunkPos(pos),3,pos);
     }
 
     private boolean needed(FlintEntity flint,ServerPlayerEntity owner,long now){
@@ -104,8 +118,30 @@ final class FlintCatchUp {
         TRAILS.put(flint.getUuid(),new Trail(to,BlockPos.ofFloored(spot)));
         flint.catchUp().anchor=null;
         if(flint.getWorld()==to){
+            boolean far=flint.getPos().squaredDistanceTo(spot)>VISIBLE_JUMP_SQ;
             flint.teleport(to,spot.x,spot.y,spot.z,Set.of(),owner.getYaw(),0);
+            // Only for an entity the world already shows: in a place still being loaded the game will show it by itself,
+            // and doing it twice is an error that stops the server.
+            if(far&&to.getEntity(flint.getUuid())==flint){
+                // The client glides an entity to its new place and freezes it once it leaves the loaded chunks,
+                // so the owner would have an invisible companion. Showing it anew puts it straight where it is.
+                to.getChunkManager().unloadEntity(flint);
+                to.getChunkManager().loadEntity(flint);
+            }
         }else flint.teleportTo(new TeleportTarget(to,spot,Vec3d.ZERO,owner.getYaw(),0,TeleportTarget.NO_OP));
+    }
+
+    /** For an owner up in a tree or on a roof: open ground a little below. */
+    private static Vec3d ground(ServerWorld w,ServerPlayerEntity owner,BlockPos base){
+        if(!w.isSkyVisible(BlockPos.ofFloored(owner.getEyePos()))&&!w.getBlockState(base.down()).isIn(net.minecraft.registry.tag.BlockTags.LEAVES))return null;
+        for(var p:BlockPos.iterateOutwards(base,6,0,6)){
+            if(!w.isChunkLoaded(p))continue;
+            var floor=p.withY(w.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,p.getX(),p.getZ()));
+            if(base.getY()-floor.getY()>8||floor.getY()>base.getY()+2||!FlintCover.footing(w,floor))continue;
+            Vec3d at=Vec3d.ofBottomCenter(floor);
+            if(w.getOtherEntities(null,new Box(at.x-.3,at.y,at.z-.3,at.x+.3,at.y+1.8,at.z+.3)).isEmpty())return at;
+        }
+        return null;
     }
 
     /** Nearest safe floor, behind the owner when possible so the arrival is not in their face. */
@@ -125,6 +161,6 @@ final class FlintCatchUp {
                 new Box(at.x-.3,at.y,at.z-.3,at.x+.3,at.y+1.8,at.z+.3)).isEmpty())continue;
             best=at;bestScore=score;
         }
-        return best;
+        return best!=null?best:ground(w,owner,base);
     }
 }

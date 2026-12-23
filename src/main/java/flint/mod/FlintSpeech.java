@@ -16,7 +16,7 @@ import net.minecraft.text.Text;
 final class FlintSpeech {
     enum Intent { STOP, WAIT, COME, FOLLOW, HOME, SCOUT, FISH, TORCH, ORE, WOOD, BAG, STATUS, PRAISE, HELP, UNKNOWN }
     /** Item is the usual drop of the requested ore; null means any ore. */
-    record Order(Intent intent,Item ore){}
+    record Order(Intent intent,Item ore,String text){}
     static final double HEARING_SQ=576;
 
     private record Words(Intent intent,Item ore,String[] stems){}
@@ -31,7 +31,7 @@ final class FlintSpeech {
         say(Intent.COME,"ко_мне сюда вернись come here"),
         say(Intent.FOLLOW,"за_мной следуй пошли пойдем идем follow let's_go lets_go"),
         say(Intent.SCOUT,"развед осмотрись scout"),
-        say(Intent.FISH,"рыб порыбач fish"),
+        say(Intent.FISH,"порыбач рыбач рыбал налови поймай_рыб лови_рыб fish"),
         say(Intent.TORCH,"факел посвети torch light"),
         ore(Items.RAW_IRON,"желез iron"),ore(Items.COAL,"угол угл coal"),ore(Items.DIAMOND,"алмаз diamond"),
         ore(Items.RAW_COPPER,"медь меди медн copper"),ore(Items.RAW_GOLD,"золот gold"),
@@ -39,8 +39,8 @@ final class FlintSpeech {
         ore(Items.EMERALD,"изумруд emerald"),ore(Items.QUARTZ,"кварц quartz"),ore(null,"руд ore"),
         say(Intent.WOOD,"дерев сруби бревн древесин tree wood log chop"),
         say(Intent.BAG,"рюкзак инвентар что_у_тебя bag inventory backpack"),
-        say(Intent.STATUS,"как_ты как_дела здоров how_are status health"),
-        say(Intent.PRAISE,"молод хорош умниц спасибо погладить глажу good thank nice pet"),
+        say(Intent.STATUS,"как_ты_ как_дела здоров how_are status health"),
+        say(Intent.PRAISE,"молодец молодчин хороший_кот хороший_мальчик умниц погладить погладь глажу good thank nice pet"),
     };
 
     static void init(){
@@ -63,14 +63,17 @@ final class FlintSpeech {
         }
         if(rest==null)return null;
         for(Words words:WORDS)for(String stem:words.stems)
-            if(rest.contains(" "+stem.replace('_',' ')))return new Order(words.intent,words.ore);
-        return new Order(rest.isBlank()?Intent.STATUS:Intent.UNKNOWN,null);
+            if((rest+" ").contains(" "+stem.replace('_',' ')))return new Order(words.intent,words.ore,rest);
+        return new Order(rest.isBlank()?Intent.STATUS:Intent.UNKNOWN,null,rest);
     }
 
     static void hear(ServerPlayerEntity owner,String said){
         if(!FlintConstruction.local(owner.getServerWorld())||!owner.isAlive()||owner.isSpectator())return;
         FlintEntity flint=companion(owner);
         Order order=parse(said,flint==null||!flint.hasCustomName()?null:flint.getCustomName().getString());
+        // An answer to his own question does not need his name.
+        if(flint!=null&&(order==null||order.intent()==Intent.UNKNOWN)&&flint.squaredDistanceTo(owner)<=HEARING_SQ
+            &&flint.life().answered(order==null?clean(said):order.text()))return;
         if(order==null)return;
         if(flint==null){owner.sendMessage(Text.translatable("flint.say.nobody"),false);return;}
         flint.told(owner.getServerWorld(),owner,order);

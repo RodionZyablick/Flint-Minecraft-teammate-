@@ -128,6 +128,7 @@ final class FlintScout {
         finish(p,report);
     }
 
+    void abandon(){if(active())finish(null,null);}
     private void finish(PlayerEntity p,Text text){
         leg=null;base=null;goal=null;sight=null;
         flint.getNavigation().stop();flint.setSitting(sat);

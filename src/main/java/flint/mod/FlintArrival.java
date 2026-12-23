@@ -80,6 +80,8 @@ final class FlintArrival extends PersistentState {
             return;
         }
         var at=arrivalSpot(world,owner);
+        // Tree tops, slopes and thickets have no tidy spot in view: settle for any safe one nearby.
+        if(at==null)at=FlintCatchUp.landing(world,owner);
         if(at==null||!world.getEntitiesByClass(net.minecraft.entity.mob.HostileEntity.class,owner.getBoundingBox().expand(8),
             mob->mob.isAlive()&&owner.squaredDistanceTo(mob)<=64&&owner.canSee(mob)).isEmpty())return;
         var companion=FlintMod.FLINT.create(world);

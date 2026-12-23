@@ -1,7 +1,7 @@
 {
   "schemaVersion":1,
   "id":"flint",
-  "version":"0.1.0-alpha.65",
+  "version":"0.1.0-alpha.67",
   "name":"Flint",
   "description":"A small companion for a single-player world.",
   "environment":"*",

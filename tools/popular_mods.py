@@ -46,13 +46,13 @@ def save(version, folder):
     return name
 
 
-def fetch():
-    folder = ROOT / 'build/popular-mods'
+def fetch(mods=MODS, name='popular-mods'):
+    folder = ROOT / 'build' / name
     folder.mkdir(parents=True, exist_ok=True)
     listing = folder / 'list.json'
     if listing.is_file():
         return [folder / name for name in json.loads(listing.read_text('utf-8'))]
-    chosen, queue = {}, [(slug, None) for slug in MODS]
+    chosen, queue = {}, [(slug, None) for slug in mods]
     while queue:
         project, pinned = queue.pop(0)
         version = get(f'/version/{pinned}') if pinned else newest(project)
