@@ -56,6 +56,16 @@ final class FlintBuilderProgress {
         }
     }
 
+    /** A pattern continued to its end counts like any other small build, once per place. */
+    void rhythm(FlintEntity flint,ServerWorld w,PlayerEntity p,BlockPos pos){
+        if(!FlintConstruction.local(w)||!flint.isOwner(p)||p.isCreative())return;
+        var result=tree.credit(new Evidence(Fact.SMALL_BUILD,
+            new Anchor(w.getRegistryKey().getValue().toString(),pos.getX(),pos.getY(),pos.getZ()),true,true));
+        if(result.gained()<=0)return;
+        sync(flint);
+        p.sendMessage(Text.translatable("flint.rhythm.xp",result.gained(),result.progress().xp(),FlintSkillTree.MAX_XP),false);
+    }
+
     void crop(FlintEntity flint,ServerWorld w,PlayerEntity p,BlockPos pos){
         if(!FlintConstruction.local(w)||!flint.isOwner(p)||p.isCreative())return;
         var result=tree.credit(new Evidence(Fact.HARVEST_AND_REPLANT,

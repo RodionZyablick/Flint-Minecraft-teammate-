@@ -37,7 +37,13 @@ final class FlintSmoke {
 
     static void start(){
         var thread=new Thread(()->{
-            try{run();say("PASS");}
+            try{
+                switch(String.valueOf(System.getenv("FLINT_SCENARIO"))){
+                    case "stress" -> FlintStress.run();
+                    case "together" -> {enter();companionship();}
+                    default -> run();
+                }
+                say("PASS");}
             catch(Throwable e){say("FAIL "+e);e.printStackTrace();try{shot("fail");}catch(Throwable ignored){}}
             MC.scheduleStop();
         },"flint-smoke");
@@ -50,10 +56,10 @@ final class FlintSmoke {
             java.nio.file.StandardOpenOption.CREATE,java.nio.file.StandardOpenOption.APPEND);}
         catch(java.io.IOException e){throw new java.io.UncheckedIOException(e);}
     }
-    private static <T> T client(Supplier<T> s){return MC.submit(s).join();}
-    private static <T> T server(Supplier<T> s){return MC.getServer().submit(s).join();}
-    private static void check(String what,boolean ok){if(!ok)throw new IllegalStateException(what);say("ok "+what);}
-    private static void await(String what,int seconds,BooleanSupplier onClient){
+    static <T> T client(Supplier<T> s){return MC.submit(s).join();}
+    static <T> T server(Supplier<T> s){return MC.getServer().submit(s).join();}
+    static void check(String what,boolean ok){if(!ok)throw new IllegalStateException(what);say("ok "+what);}
+    static void await(String what,int seconds,BooleanSupplier onClient){
         long end=System.nanoTime()+seconds*1_000_000_000L;
         while(!client(onClient::getAsBoolean)){
             if(System.nanoTime()>end)throw new IllegalStateException("timed out: "+what);
@@ -61,8 +67,8 @@ final class FlintSmoke {
         }
         say("ok "+what);
     }
-    private static void sleep(long ms){try{Thread.sleep(ms);}catch(InterruptedException e){throw new RuntimeException(e);}}
-    private static void shot(String name){
+    static void sleep(long ms){try{Thread.sleep(ms);}catch(InterruptedException e){throw new RuntimeException(e);}}
+    static void shot(String name){
         sleep(400);
         client(()->{
             try(var image=net.minecraft.client.util.ScreenshotRecorder.takeScreenshot(MC.getFramebuffer())){
@@ -71,13 +77,17 @@ final class FlintSmoke {
             return null;
         });
     }
-    private static ServerWorld world(){return MC.getServer().getOverworld();}
-    private static FlintEntity actor(){
+    static ServerWorld world(){return MC.getServer().getOverworld();}
+    static FlintEntity actor(){
         for(var e:MC.world.getEntities())if(e instanceof FlintEntity f&&f.isAlive()&&f.isOwner(MC.player))return f;
         return null;
     }
-    private static FlintEntity serverActor(){return (FlintEntity)world().getEntity(client(FlintSmoke::actor).getUuid());}
-    private static void order(FlintControl.Action action){sleep(400);client(()->{FlintActionScreen.send(actor(),action);return null;});}
+    /** Server thread only; must not ask the client thread, which may be waiting for this very answer. */
+    static FlintEntity serverActor(){
+        var p=MC.getServer().getPlayerManager().getPlayerList().get(0);
+        return world().getEntitiesByClass(FlintEntity.class,p.getBoundingBox().expand(48),f->f.isAlive()&&f.isOwner(p)).get(0);
+    }
+    static void order(FlintControl.Action action){sleep(400);client(()->{FlintActionScreen.send(actor(),action);return null;});}
     /** Turns the player to a point and presses the real "use" key, so every loader sees an ordinary click. */
     private static void use(Supplier<Vec3d> at,BooleanSupplier aimed){
         await("aimed at the target",15,()->{
@@ -96,17 +106,20 @@ final class FlintSmoke {
     private static void clickFlint(){
         use(()->actor().getPos().add(0,1.2,0),()->MC.crosshairTarget instanceof EntityHitResult hit&&hit.getEntity()==actor());
     }
-    private static void put(BlockPos pos,net.minecraft.block.Block block){server(()->world().setBlockState(pos,block.getDefaultState()));}
-    private static int carried(Item item){return server(()->serverActor().bag().count(item));}
-    private static void give(int slot,Item item,int count){server(()->{serverActor().bag().setStack(slot,new ItemStack(item,count));return null;});}
+    static void put(BlockPos pos,net.minecraft.block.Block block){server(()->world().setBlockState(pos,block.getDefaultState()));}
+    static int carried(Item item){return server(()->serverActor().bag().count(item));}
+    static void give(int slot,Item item,int count){server(()->{serverActor().bag().setStack(slot,new ItemStack(item,count));return null;});}
     private static void press(int key){client(()->MC.currentScreen.keyPressed(key,0,0));}
 
-    private static void run(){
+    static void enter(){
         await("title screen",240,()->MC.getOverlay()==null&&MC.currentScreen!=null);
         sleep(1000);
         client(()->{MC.options.pauseOnLostFocus=false;createWorld();return null;});
         await("world joined",120,()->MC.player!=null&&MC.world!=null&&MC.currentScreen==null);
         await("Flint arrives on his own",60,()->actor()!=null);
+    }
+    private static void run(){
+        enter();
         await("close enough to command",20,()->FlintActionScreen.valid(actor(),MC));
         var uuid=client(()->actor().getUuid());
         base=client(()->MC.player.getBlockPos());
@@ -194,7 +207,93 @@ final class FlintSmoke {
         await("Flint returns after death",40,()->actor()!=null&&actor().getUuid().equals(uuid));
         await("experience kept after death",5,()->actor().minerXp()==6);
         shot("return");
-        
+    }
+    private static void look(float yaw,float pitch){client(()->{MC.player.setYaw(yaw);MC.player.setPitch(pitch);return null;});sleep(110);}
+    private static void nod(){sleep(300);for(int i=0;i<3;i++){look(0,8);look(0,18);look(0,28);look(0,18);}}
+    private static void shake(){sleep(300);for(int i=0;i<3;i++){look(-14,10);look(0,10);look(14,10);look(0,10);}}
+    private static void face(String name,FlintMind.Eye eye){
+        server(()->{var f=serverActor();f.heart().silence();f.feel(eye,60);return null;});
+        sleep(700); // He turns to the owner first.
+        await(name+" reaches the client",5,()->actor().eyes()==eye.id);
+        client(()->{var d=actor().getPos().add(0,.2,0).subtract(MC.player.getPos());
+            MC.player.setYaw((float)Math.toDegrees(Math.atan2(-d.x,d.z)));MC.player.setPitch(8);return null;});
+        check(name+" is shown to the owner's face",server(()->{
+            var f=serverActor();var p=MC.getServer().getPlayerManager().getPlayerList().get(0);var d=p.getPos().subtract(f.getPos());
+            return f.canSee(p)&&Math.abs(net.minecraft.util.math.MathHelper.wrapDegrees((float)Math.toDegrees(Math.atan2(-d.x,d.z))-f.bodyYaw))<30;
+        }));
+        shot("face-"+name);
+        check(name+" keeps looking at the owner",client(()->{
+            var f=actor();var d=MC.player.getPos().subtract(f.getPos());
+            return Math.abs(net.minecraft.util.math.MathHelper.wrapDegrees((float)Math.toDegrees(Math.atan2(-d.x,d.z))-f.headYaw))<30;
+        }));
+    }
+    /** The "together" scenario: building together, gestures, questions, stories, catching up and surviving an internal error. */
+    private static void companionship(){
+        var cell=client(()->MC.player.getBlockPos());
+        server(()->{
+            for(var p:BlockPos.iterate(cell.add(-6,0,-6),cell.add(16,3,8)))world().setBlockState(p,Blocks.AIR.getDefaultState());
+            var p=MC.getServer().getPlayerManager().getPlayerList().get(0);
+            p.networkHandler.requestTeleport(cell.getX()+.5,cell.getY(),cell.getZ()+.5,0,0);
+            p.getInventory().setStack(1,new ItemStack(Items.COBBLESTONE,40));
+            var f=serverActor();f.refreshPositionAndAngles(cell.getX()-1.5,cell.getY(),cell.getZ()-1.5,0,0);f.setSitting(true);
+            return null;
+        });
+        client(()->{MC.player.getInventory().selectedSlot=1;return null;});
+        sleep(900);
+        for(int i=-1;i<3;i++){
+            var ground=cell.add(i,-1,2);
+            var above=ground.up();
+            sleep(300);
+            use(()->Vec3d.ofCenter(ground).add(.3,.5,0),()->MC.crosshairTarget instanceof BlockHitResult hit&&hit.getBlockPos().equals(ground));
+            await("block "+(i+2)+" of the pattern",5,()->MC.world.getBlockState(above).isOf(Blocks.COBBLESTONE));
+        }
+        server(()->{serverActor().setSitting(false);return null;});
+        await("Flint recognizes the rhythm",10,()->server(()->serverActor().rhythm().asking()));
+        shot("rhythm");
+        nod();
+        await("a nod starts him",5,()->server(()->serverActor().rhythm().active()));
+        await("eight more blocks in the same row",45,()->java.util.stream.IntStream.range(3,11).allMatch(i->MC.world.getBlockState(cell.add(i,0,2)).isOf(Blocks.COBBLESTONE)));
+        shot("rhythm-done");
+        check("he used the owner's own blocks",server(()->MC.getServer().getPlayerManager().getPlayerList().get(0).getInventory().count(Items.COBBLESTONE)==28));
+        await("he offers to go on",15,()->server(()->serverActor().rhythm().asking()));
+        shake();
+        await("a shake declines",5,()->!server(()->serverActor().rhythm().asking()));
+        sleep(700);
+        check("nothing else was placed",client(()->MC.world.getBlockState(cell.add(11,0,2)).isAir()));
+
+        server(()->{var p=MC.getServer().getPlayerManager().getPlayerList().get(0);
+            var f=serverActor();f.getNavigation().stop();f.refreshPositionAndAngles(p.getX()+.6,p.getY(),p.getZ()-2.2,0,0);return f.heart().question(p,world().getTime());});
+        nod();
+        await("the answer is remembered",5,()->server(()->serverActor().heart().known()==1));
+        check("the answer survives a reload",server(()->{
+            var saved=new NbtCompound();serverActor().writeNbt(saved);
+            var copy=FlintMod.flint().create(world());copy.readNbt(saved);
+            return copy.heart().known()==1;
+        }));
+        order(FlintControl.Action.STORY);
+        await("a story starts",5,()->server(()->serverActor().heart().telling()));
+        for(var eye:FlintMind.Eye.values())if(eye.strong())face(eye.name().toLowerCase(java.util.Locale.ROOT),eye);
+
+        FlintStress.sabotage=true;
+        await("an internal error is caught",5,()->!FlintStress.sabotage);
+        sleep(11000);
+        check("Flint goes on after it",client(()->actor()!=null));
+        server(()->{var f=serverActor();f.setSitting(false);
+            f.refreshPositionAndAngles(cell.getX()+.5,cell.getY(),cell.getZ()-21.5,0,0);return null;});
+        await("he catches up from far away",20,()->actor()!=null&&actor().squaredDistanceTo(MC.player)<40);
+
+        server(()->{
+            var p=MC.getServer().getPlayerManager().getPlayerList().get(0);
+            p.networkHandler.requestTeleport(cell.getX()+.5,cell.getY(),cell.getZ()-7.5,180,0);
+            serverActor().refreshPositionAndAngles(cell.getX()+1.5,cell.getY(),cell.getZ()-3.5,0,0);return null;});
+        sleep(700);
+        client(()->{MC.player.setYaw(180);MC.player.setPitch(0);MC.options.forwardKey.setPressed(true);MC.options.sprintKey.setPressed(true);return null;});
+        await("he runs with a running owner",8,()->actor().isSprinting());
+        sleep(900);
+        client(()->{MC.options.forwardKey.setPressed(false);MC.options.sprintKey.setPressed(false);MC.player.setYaw(0);return null;});
+        shot("run");
+        client(()->{MC.setScreen(new FlintActionScreen(actor()));return null;});
+        shot("mark");
     }
     private static final java.util.Set<BlockPos> USED=new java.util.HashSet<>();
     /** An empty level cell next to both of them, never the same twice: one place gives experience only once. */
@@ -209,7 +308,7 @@ final class FlintSmoke {
         }
         throw new IllegalStateException("no free cell");
     }
-    private static void createWorld(){
+    static void createWorld(){
         var options=MC.options;
         options.getViewDistance().setValue(4);
         var name="smoke-"+System.currentTimeMillis();

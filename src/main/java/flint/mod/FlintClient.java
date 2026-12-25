@@ -54,6 +54,14 @@ public final class FlintClient {
         private static final Identifier DELIGHT=tex("flint_delight");
         private static final Identifier SQUINT=tex("flint_joy_1");
         private static final Identifier[] TENDER=variants("tender"), FRUSTRATED=variants("sad");
+        private static final Identifier[][] STRONG=new Identifier[FlintMind.Eye.values().length][];
+        static {
+            for(var eye:FlintMind.Eye.values())if(eye.strong()){
+                int frames=switch(eye){case STAR,HEART,CRY,SLEEPY -> 2;default -> 1;};
+                STRONG[eye.id]=new Identifier[frames];
+                for(int i=0;i<frames;i++)STRONG[eye.id][i]=tex("flint_"+eye.name().toLowerCase(java.util.Locale.ROOT)+"_f"+i);
+            }
+        }
         private static Identifier[] variants(String mood){
             return new Identifier[]{tex("flint_"+mood+"_0"),tex("flint_"+mood+"_1"),tex("flint_"+mood+"_2")};
         }
@@ -87,6 +95,10 @@ public final class FlintClient {
                     case TENDER -> TENDER[gazeFrame(e)];
                 };
             }
+            if(!e.enclosureFace()&&STRONG[FlintMind.Eye.fromId(e.eyes()).id]!=null){
+                var frames=STRONG[e.eyes()];
+                return frames[(int)(e.eyesPhase(e.age)/(e.eyes()==FlintMind.Eye.SLEEPY.id?14:6))%frames.length];
+            }
             int phase=Math.floorMod(e.age+e.getId(),73+Math.floorMod(e.getId(),31));
             // Keep the approved neutral blinking sequence and fully closed eye sheet.
             return switch(phase) {
@@ -110,6 +122,62 @@ public final class FlintClient {
     private static final class FlintModel extends PlayerEntityModel<FlintEntity> {
         FlintModel(ModelPart part){super(part,true);}
 
+        /** Body language for the strong feelings; returns how far the head tilts. */
+        private float strongPose(FlintEntity e,float age,float moving){
+            var eye=FlintMind.Eye.fromId(e.eyes());
+            if(!eye.strong()||e.enclosureFace()||e.hopPose()!=0||e.depositTarget()!=null)return 0;
+            float in=Math.min(1f,e.eyesPhase(age)/6f);
+            in*=in*(3f-2f*in);
+            boolean hands=moving<.2f&&e.getMainHandStack().isEmpty();
+            float tilt=0;
+            switch(eye){
+                case STAR -> {
+                    head.pitch-=.12f*in;
+                    if(hands)arms(-.12f,2.35f+(float)Math.sin(age*.55f)*.16f,-.12f,-2.35f-(float)Math.cos(age*.55f)*.16f,0,in);
+                }
+                case HEART -> {
+                    tilt=(float)Math.sin(age*.16f)*.12f*in;
+                    if(hands)arms(-1.18f,-.12f,-1.18f,.12f,.52f,in);
+                }
+                case SURPRISE -> {
+                    head.pitch-=.17f*in;
+                    if(hands)arms(-.55f,.75f,-.55f,-.75f,0,in);
+                }
+                case CRY -> {
+                    head.pitch+=(.16f+(float)Math.sin(age*.9f)*.02f)*in;
+                    if(hands)arms(-1.42f+(float)Math.sin(age*.5f)*.06f,0,-1.42f+(float)Math.cos(age*.5f)*.06f,0,.5f,in);
+                }
+                case ANGRY -> {
+                    head.pitch+=.12f*in;tilt=(float)Math.sin(age*1.1f)*.02f*in;
+                    if(hands)arms(-.10f,.62f,-.10f,-.62f,0,in);
+                }
+                case SLEEPY -> {head.pitch+=(.26f+(float)Math.sin(age*.07f)*.12f)*in;tilt=.12f*in;}
+                case JOY -> {
+                    tilt=(float)Math.sin(age*.42f)*.16f*in;
+                    if(hands)arms(-.9f+(float)Math.sin(age*.42f)*.7f,.25f,-.9f-(float)Math.sin(age*.42f)*.7f,-.25f,0,in);
+                }
+                case THINK -> {
+                    head.pitch-=.10f*in;tilt=.13f*in;
+                    if(hands){
+                        rightArm.pitch+=(-1.98f-rightArm.pitch)*in;rightArm.yaw+=(-.42f-rightArm.yaw)*in;
+                        rightSleeve.copyTransform(rightArm);
+                    }
+                }
+                case SMUG -> {
+                    head.pitch-=.13f*in;tilt=-.09f*in;
+                    if(hands)arms(-.88f,0,-.98f,0,.62f,in);
+                }
+                case DIZZY -> {tilt=(float)Math.sin(age*.35f)*.26f*in;head.pitch+=(float)Math.cos(age*.35f)*.12f*in;}
+                default -> {}
+            }
+            return tilt;
+        }
+        private void arms(float rightPitch,float rightRoll,float leftPitch,float leftRoll,float inward,float in){
+            rightArm.pitch+=(rightPitch-rightArm.pitch)*in;rightArm.roll+=(rightRoll-rightArm.roll)*in;rightArm.yaw+=(-inward-rightArm.yaw)*in;
+            leftArm.pitch+=(leftPitch-leftArm.pitch)*in;leftArm.roll+=(leftRoll-leftArm.roll)*in;leftArm.yaw+=(inward-leftArm.yaw)*in;
+            rightSleeve.copyTransform(rightArm);leftSleeve.copyTransform(leftArm);
+        }
+
         @Override public void setAngles(FlintEntity e,float limbAngle,float limbDistance,
                                         float ageInTicks,float headYaw,float headPitch) {
             body.pitch=0f; // Shared renderer: clear the previous companion's lean.
@@ -125,6 +193,17 @@ public final class FlintClient {
                 case FRUSTRATED -> {head.pitch+=.14f;roll=(e.getId()&1)==0?.030f:-.030f;}
                 default -> {}
             }
+            if(e.isSprinting()&&limbDistance>.35f&&e.hopPose()==0&&e.depositTarget()==null){
+                // A real run: leaning into it, with elbows thrown back.
+                float effort=Math.min(1f,(limbDistance-.35f)*2.2f);
+                body.pitch+=.26f*effort;head.pitch-=.05f*effort;
+                rightArm.pitch=rightArm.pitch*(1+.35f*effort)+.30f*effort;leftArm.pitch=leftArm.pitch*(1+.35f*effort)+.30f*effort;
+                rightArm.roll+=.13f*effort;leftArm.roll-=.13f*effort;
+                rightLeg.pivotZ+=2.6f*effort;leftLeg.pivotZ+=2.6f*effort;
+                jacket.copyTransform(body);rightPants.copyTransform(rightLeg);leftPants.copyTransform(leftLeg);
+                rightSleeve.copyTransform(rightArm);leftSleeve.copyTransform(leftArm);
+            }
+            roll+=strongPose(e,ageInTicks,limbDistance);
             float dog=e.dogPhase(ageInTicks);
             if(dog>=0&&dog<FlintDogVisit.LENGTH){
                 float tilt=Math.min(1f,Math.min(dog/8f,Math.max(0f,(32f-dog)/8f)));

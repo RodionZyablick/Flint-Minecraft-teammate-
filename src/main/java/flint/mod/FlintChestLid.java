@@ -26,6 +26,7 @@ public final class FlintChestLid {
     }
 
     public static float compose(ChestBlockEntity chest,float tickDelta,float vanilla){
+        if(REACHING.isEmpty())return vanilla; // Called for every chest in view, every frame.
         var reference=REACHING.get(chest);
         if(reference==null)return vanilla;
         var actor=reference.get();

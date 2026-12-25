@@ -27,8 +27,9 @@ final class FlintActionScreen extends Screen {
         Entry.act("craft_sticks",Items.STICK,CRAFT_STICKS),Entry.act("craft_pick",Items.WOODEN_PICKAXE,CRAFT_PICK),
         Entry.act("craft_torch",Items.COAL,CRAFT_TORCH)};
     private static final Entry[] CHEST={Entry.act("rad_take",Items.HOPPER,TAKE_CHEST),Entry.act("rad_put",Items.CHEST,DEPOSIT)};
-    private static final Entry[] DIALOGUE={Entry.act("talk",Items.PAPER,TALK),Entry.act("quiet",Items.FEATHER,QUIET)};
+    private static final Entry[] DIALOGUE={Entry.act("talk",Items.PAPER,TALK),Entry.act("story",Items.WRITABLE_BOOK,STORY),Entry.act("quiet",Items.FEATHER,QUIET)};
     private static final Identifier SKIN=FlintMod.id("textures/entity/flint.png");
+    private static final Identifier MARK=FlintMod.id("textures/gui/watermark.png");
     private static final Identifier[][] RINGS=new Identifier[7][];
     static {
         for(int n:new int[]{2,3,5,6}){
@@ -121,5 +122,7 @@ final class FlintActionScreen extends Screen {
         c.centered(title,cx,cy-rad-16,0xffffe3a7);
         Text footer=active<0?t("rad_hint"):t(switch(options[active].label){case "rad_take" -> "take_chest";case "rad_put" -> "deposit";default -> options[active].label;});
         c.centered(footer,cx,cy+rad+8,0xffe9f2ef);
+        // The author's mark, only where it cannot touch the wheel.
+        if(cx-rad>44)c.texture(MARK,width-38,height-38,32,32,0,0,64,64,64,64);
     }
 }

@@ -10,14 +10,14 @@ import net.minecraft.world.World;
  */
 final class FlintControl {
     // Append only: these names are used by the client screens.
-    enum Action { FOLLOW, WAIT, BUILD, STOP, SCOUT, QUIET, TALK, BUILDER, FARMER, HOME, MARK_HOME, DEPOSIT, PICK_RESOURCE, TORCH, TAKE_CHEST, CRAFT_STICKS, CRAFT_PICK, CRAFT_TORCH, MINER }
+    enum Action { FOLLOW, WAIT, BUILD, STOP, SCOUT, QUIET, TALK, BUILDER, FARMER, HOME, MARK_HOME, DEPOSIT, PICK_RESOURCE, TORCH, TAKE_CHEST, CRAFT_STICKS, CRAFT_PICK, CRAFT_TORCH, MINER, STORY }
     private FlintControl(){}
 
     static void submit(MinecraftServer server,java.util.UUID player,int entity,Action action){
         server.execute(()->{
             var p=server.getPlayerManager().getPlayer(player);
             if(p==null||p.currentScreenHandler!=p.playerScreenHandler)return;
-            if(((World)p.getWorld()) instanceof ServerWorld w&&w.getEntityById(entity) instanceof FlintEntity f)f.act(w,p,action);
+            if(((World)p.getWorld()) instanceof ServerWorld w&&w.getEntityById(entity) instanceof FlintEntity f)FlintGuardrail.run("an order",()->f.act(w,p,action));
         });
     }
 }

@@ -336,7 +336,11 @@ final class FlintGather {
         if(best==null)return false;
         lastCoalOffered=best;lastCoalWorld=world;nextCoalRemark=now+480;
         flint.coalOffer(owner,best);
+        flint.ask(FlintEntity.Question.COAL,180);
         return true;
+    }
+    void acceptCoal(ServerWorld w,PlayerEntity p){
+        if(lastCoalOffered!=null&&w.getRegistryKey().getValue().equals(lastCoalWorld)&&w.isChunkLoaded(lastCoalOffered))startCoal(w,p,lastCoalOffered);
     }
     private void startCoal(ServerWorld w,PlayerEntity p,BlockPos pos){
         if(active()||flint.hasJobOtherThanDeposit()||flint.fetching()){flint.homeLine(p,"flint.gather.busy");return;}

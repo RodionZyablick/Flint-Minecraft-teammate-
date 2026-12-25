@@ -27,6 +27,14 @@ final class Compat {
         //#endif
     }
 
+    static boolean replaceable(net.minecraft.block.BlockState state){
+        //#if MC>=1.20
+        return state.isReplaceable();
+        //#else
+        return state.getMaterial().isReplaceable();
+        //#endif
+    }
+
     // Vanilla exposes its interaction range check on the player only since 1.20.5.
     static boolean reaches(PlayerEntity p,BlockPos pos){
         //#if MC>=1.20.5

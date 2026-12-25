@@ -75,7 +75,9 @@ final class FlintConstruction {
     private record Stand(BlockPos feet, Path route){}
     private static List<Template> catalog;
     FlintConstruction(FlintEntity flint){this.flint=flint;}
-    boolean active(){return building;}
+    /** Continuing the owner's pattern counts as building: nothing else may start meanwhile. */
+    boolean active(){return building||flint.rhythm().active();}
+    void abort(){reset();}
     private static synchronized List<Template> templates(){
         if(catalog!=null)return catalog;
         List<Template> output=new ArrayList<>();
@@ -169,7 +171,7 @@ final class FlintConstruction {
             &&!w.hasRain(d.origin.up())&&!w.hasRain(flint.getBlockPos().up());
     }
     private void previewFence(PlayerEntity p,ServerWorld w,BlockPos site){
-        if(building||flint.midHop()||flint.fetching()||flint.scouting()||flint.gather().active()||flint.isGuidingHome()){
+        if(active()||flint.midHop()||flint.fetching()||flint.scouting()||flint.gather().active()||flint.isGuidingHome()){
             info(p,"flint.build.busy");return;
         }
         draft=null;
@@ -232,17 +234,25 @@ final class FlintConstruction {
         if(mentioned.size()>32)mentioned.remove(mentioned.iterator().next());
         nextOffer=now+600;
         flint.fenceIdea(p,Vec3d.ofCenter(best.origin));
+        flint.ask(FlintEntity.Question.FENCE,235);
     }
     boolean cancelFromWheel(PlayerEntity p){
+        if(flint.rhythm().active()){flint.rhythm().stop(p,"flint.rhythm.stopped");return true;}
+        if(flint.rhythm().asking()){flint.rhythm().decline(p);return true;}
         if(building||draft!=null){stopAndReport(p);return true;}
         if(offer==null)return false;
         offer=null;info(p,"flint.fence.skip");return true;
     }
     void confirmFromWheel(PlayerEntity p,ServerWorld w){
-        if(building){info(p,"flint.build.busy");return;}
+        if(active()){info(p,"flint.build.busy");return;}
+        if(flint.rhythm().asking()){flint.rhythm().accept(w,p);return;}
         if(offer!=null){replyToFence(p,w);return;}
         if(draft==null){info(p,"flint.menu.no_plan");return;}
         confirm(p,w,draft.personal,draft.gap!=null,false,false);
+    }
+    void answerFence(PlayerEntity p,ServerWorld w,boolean yes){
+        if(offer==null)return;
+        if(yes)replyToFence(p,w);else{offer=null;info(p,"flint.fence.skip");}
     }
     private boolean replyToFence(PlayerEntity p,ServerWorld w){
         if(assisted&&building){
@@ -400,7 +410,7 @@ final class FlintConstruction {
     }
     private void info(PlayerEntity p,String key){flint.homeLine(p,key);}
     void preview(PlayerEntity p,ServerWorld w,BlockPos site,boolean reroll){
-        if(building||flint.midHop()||flint.fetching()||flint.gather().active()){info(p,"flint.build.busy");return;}
+        if(active()||flint.midHop()||flint.fetching()||flint.gather().active()){info(p,"flint.build.busy");return;}
         if(reroll&&draft!=null&&draft.origin.getSquaredDistance(site)>144){info(p,"flint.build.move");return;}
         List<Draft> possible=new ArrayList<>();
         for(Template t:templates()){
@@ -438,7 +448,7 @@ final class FlintConstruction {
         return new Draft(template,site,expires,true,needsWood);
     }
     private void previewStep(PlayerEntity p,ServerWorld w,BlockPos site){
-        if(building||flint.midHop()||flint.fetching()||flint.gather().active()){info(p,"flint.build.busy");return;}
+        if(active()||flint.midHop()||flint.fetching()||flint.gather().active()){info(p,"flint.build.busy");return;}
         var candidate=step(w,site,flint.bag().plank(w,2),w.getTime()+PREVIEW_TICKS);
         if(candidate==null||!fits(candidate,p,w)){draft=null;info(p,"flint.build.no_site");return;}
         draft=candidate;outline(w,draft);
@@ -467,7 +477,7 @@ final class FlintConstruction {
         draft=ready;outline(w,draft);info(p,"flint.bag.step_preview");
     }
     private void previewBridge(PlayerEntity p,ServerWorld w,BlockPos start,Direction facing){
-        if(building||flint.midHop()||flint.fetching()||flint.gather().active()){info(p,"flint.build.busy");return;}
+        if(active()||flint.midHop()||flint.fetching()||flint.gather().active()){info(p,"flint.build.busy");return;}
         Item plank=flint.bag().plank(w,4);
         if(!(plank instanceof BlockItem wood)){
             draft=null;info(p,"flint.bag.bridge_missing");return;

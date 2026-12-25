@@ -56,7 +56,8 @@ final class FlintArrival extends PersistentState {
         if(status==Status.RETURN_PENDING){nbt.putLong("ReturnAfter",returnAfter);nbt.put("Continuity",continuity);}
         return nbt;
     }
-    static void tick(MinecraftServer server){
+    static void tick(MinecraftServer server){FlintGuardrail.run("the arrival check",()->arrive(server));}
+    private static void arrive(MinecraftServer server){
         if(server.isDedicated()||server.getPlayerManager().getCurrentPlayerCount()!=1)return;
         ServerWorld world=server.getOverworld();
         if(world.getTime()%20!=0)return;

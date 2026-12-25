@@ -135,6 +135,8 @@ final class FlintScout {
         if(p!=null&&text!=null&&flint.squaredDistanceTo(p)<=196)p.sendMessage(text,false);
     }
 
+    void abort(){if(active())finish(null,null);}
+
     void tick(ServerWorld w,PlayerEntity p){
         if(!active())return;
         if(p==null||!p.isAlive()||p.isSpectator()||p.getWorld()!=w||!FlintConstruction.local(w)){
