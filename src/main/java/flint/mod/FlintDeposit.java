@@ -110,6 +110,33 @@ final class FlintDeposit {
             RaycastContext.ShapeType.COLLIDER,RaycastContext.FluidHandling.NONE,p));
         return hit.getBlockPos().equals(at);
     }
+    private Path beside(ServerWorld w,BlockPos at){
+        Path chosen=null;
+        for(var d:new Direction[]{Direction.NORTH,Direction.SOUTH,Direction.WEST,Direction.EAST}){
+            var found=route(w,at.offset(d));
+            if(found!=null&&(chosen==null||found.getLength()<chosen.getLength()))chosen=found;
+        }
+        return chosen;
+    }
+    /** Pushed away or half a step short: walk up again, a few times at most. */
+    private boolean again(ServerWorld w){
+        if(transferred||++tries>4)return false;
+        if(reachAt>=0){reachAt=-1;actor.depositPose(null);}
+        grace=w.getTime()+10;
+        var center=Vec3d.ofCenter(target);
+        if(actor.squaredDistanceTo(center)<5){ // The last half step is not worth a path.
+            for(var d:new Direction[]{Direction.NORTH,Direction.SOUTH,Direction.WEST,Direction.EAST}){
+                var spot=target.offset(d);
+                if(spot.getY()!=actor.getBlockY()||Math.abs(actor.getX()-spot.getX()-.5)>.8||Math.abs(actor.getZ()-spot.getZ()-.5)>.8||!FlintCover.footing(w,spot))continue;
+                actor.getNavigation().stop();
+                actor.getMoveControl().moveTo(spot.getX()+.5,spot.getY(),spot.getZ()+.5,.9);
+                return true;
+            }
+        }
+        var path=beside(w,target);
+        return path!=null&&actor.getNavigation().startMovingAlong(path,.95);
+    }
+    private int tries;
     private void start(ServerWorld w,PlayerEntity p,BlockPos at,ChestBlockEntity c,int slot,ItemStack sample){
         if(slot>=0){
             if(!canPick(w,p,at,c))return;
@@ -118,18 +145,14 @@ final class FlintDeposit {
         }
         var before=actor.getBlockPos();
         boolean nearby=actor.squaredDistanceTo(Vec3d.ofCenter(at))<2.8&&sees(w,at);
-        Path chosen=null;
-        for(var d:new Direction[]{Direction.NORTH,Direction.SOUTH,Direction.WEST,Direction.EAST}){
-            var found=route(w,at.offset(d));
-            if(found!=null&&(chosen==null||found.getLength()<chosen.getLength()))chosen=found;
-        }
+        Path chosen=beside(w,at);
         if(!nearby&&chosen==null){actor.homeLine(p,"flint.deposit.no_path");return;}
         wasSitting=actor.isSitting();actor.prepareFetch();
         if(!nearby&&!actor.getNavigation().startMovingAlong(chosen,.95)){
             actor.setSitting(wasSitting);actor.homeLine(p,"flint.deposit.no_path");return;
         }
         target=at.toImmutable();origin=before.toImmutable();identity=c;returning=false;movedItems=false;
-        transferred=false;reachAt=-1;takeSample=sample;takeSlot=slot;
+        transferred=false;reachAt=-1;tries=0;takeSample=sample;takeSlot=slot;
         timeout=w.getTime()+180;grace=w.getTime()+10;
         actor.homeLine(p,sample.isEmpty()?"flint.deposit.go":"flint.chest_take.go");
     }
@@ -167,7 +190,7 @@ final class FlintDeposit {
         var center=Vec3d.ofCenter(target);
         actor.getLookControl().lookAt(center.x,center.y,center.z,40,35);
         boolean canReach=actor.isOnGround()&&actor.squaredDistanceTo(center)<2.8&&sees(w,target);
-        if(reachAt>=0&&!canReach){stop(p,transferred?null:"flint.deposit.cancel");return;}
+        if(reachAt>=0&&!canReach){if(!again(w))stop(p,transferred?null:"flint.deposit.cancel");return;}
         if(canReach){
             if(reachAt<0){
                 actor.getNavigation().stop();
@@ -201,7 +224,7 @@ final class FlintDeposit {
             if(back==null||!actor.getNavigation().startMovingAlong(back,.95)){stop(p,null);return;}
             grace=now+10;timeout=now+160;return;
         }
-        if(now>=grace&&actor.getNavigation().isIdle())stop(p,"flint.deposit.no_path");
+        if(now>=grace&&actor.getNavigation().isIdle()&&!again(w))stop(p,"flint.deposit.no_path");
     }
     private static boolean matches(ChestBlockEntity chest,int slot,ItemStack sample){
         if(slot<0||slot>=chest.size()||sample.isEmpty())return false;

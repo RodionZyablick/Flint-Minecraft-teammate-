@@ -94,7 +94,7 @@ final class FlintFishing {
     }
 
     private void land(ServerWorld w,PlayerEntity owner,Vec3d at){
-        var loot=Compat.fishing(w,at,rod);
+        var loot=Compat.fishing(w,flint,at,rod);
         for(var stack:loot)if(!flint.bag().canStoreWhole(stack)){stop(owner,"flint.fish.full");return;}
         for(var stack:loot){
             Text name=stack.getName();

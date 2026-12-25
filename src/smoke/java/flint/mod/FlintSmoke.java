@@ -146,6 +146,7 @@ final class FlintSmoke {
         give(0,Items.STONE_PICKAXE,1);
         var coal=server(()->oreSpot());
         put(coal,Blocks.COAL_ORE);
+        sleep(400); // Orders closer together than a hand can give them are ignored.
         // Walk the wheel with the keyboard: Work, then Collect.
         client(()->{MC.setScreen(new FlintActionScreen(actor()));return null;});
         press(InputUtil.GLFW_KEY_RIGHT);press(InputUtil.GLFW_KEY_RIGHT);press(InputUtil.GLFW_KEY_ENTER);
@@ -184,6 +185,9 @@ final class FlintSmoke {
         put(chest,Blocks.CHEST);
         client(()->{MC.player.getInventory().selectedSlot=0;return null;});
         order(FlintControl.Action.DEPOSIT);
+        server(()->{ // He may be standing right in front of the chest.
+            var me=MC.getServer().getPlayerManager().getPlayerList().get(0).getPos();var away=me.subtract(Vec3d.ofBottomCenter(chest)).normalize().multiply(1.5);
+            serverActor().refreshPositionAndAngles(me.x+away.x,me.y,me.z+away.z,0,0);return null;});
         click(chest);
         await("chest lid follows Flint's hands",25,()->MC.world.getBlockEntity(chest) instanceof ChestBlockEntity c&&c.getAnimationProgress(1f)>.3f);
         await("deposit reaches the chest",25,()->server(()->{

@@ -445,7 +445,8 @@ final class FlintGather {
                 var candidate=nav.findPathTo(spot,0);
                 if(coalPath(w,candidate,0)){best=candidate;break;}
             }
-            if(best==null||!nav.startMovingAlong(best,.92))endOre(w,p,"flint.mine.unsafe");
+            if(best!=null&&nav.startMovingAlong(best,.92))detours=0;
+            else if(++detours>4)endOre(w,p,"flint.mine.unsafe");
             return;
         }
         nav.stop();
@@ -533,13 +534,17 @@ final class FlintGather {
         return w.getBlockState(at.down()).isSideSolidFullSquare(w,at.down(),Direction.UP)
             &&(owner==null||!owner.getBoundingBox().intersects(new Box(at.up())));
     }
-    /** Already on a good block but at its edge: step to the middle instead of looking for a path to itself. */
+    /** Half a step short of a good block, where the game already counts the path as walked: go to its middle. */
     private boolean nudge(java.util.List<BlockPos> spots){
-        var here=flint.getBlockPos();
-        if(!spots.contains(here)||nudges>=3)return false;
-        nudges++;
-        flint.getMoveControl().moveTo(here.getX()+.5,here.getY(),here.getZ()+.5,.9);
-        return true;
+        if(nudges>=3)return false;
+        for(var spot:spots){
+            if(spot.getY()!=flint.getBlockY()||Math.abs(flint.getX()-spot.getX()-.5)>.8||Math.abs(flint.getZ()-spot.getZ()-.5)>.8)continue;
+            nudges++;
+            flint.getNavigation().stop();
+            flint.getMoveControl().moveTo(spot.getX()+.5,spot.getY(),spot.getZ()+.5,.9);
+            return true;
+        }
+        return false;
     }
     private boolean route(ServerWorld w){
         var spots=spots(w,target,1);

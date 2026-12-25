@@ -207,10 +207,13 @@ final class Compat {
         //#endif
     }
     /** What the owner could have pulled out with this rod. */
-    static List<ItemStack> fishing(ServerWorld w,net.minecraft.util.math.Vec3d at,ItemStack rod){
+    static List<ItemStack> fishing(ServerWorld w,Entity angler,net.minecraft.util.math.Vec3d at,ItemStack rod){
         var table=net.minecraft.loot.LootTables.FISHING_GAMEPLAY;
         //#if MC>=1.20
         var context=new net.minecraft.loot.context.LootContextParameterSet.Builder(w).add(net.minecraft.loot.context.LootContextParameters.ORIGIN,at)
+            //#if NEOFORGE && MC<1.21
+            .add(net.minecraft.loot.context.LootContextParameters.KILLER_ENTITY,angler) // Required there, refused elsewhere.
+            //#endif
             .add(net.minecraft.loot.context.LootContextParameters.TOOL,rod).build(net.minecraft.loot.context.LootContextTypes.FISHING);
         //#else
         var context=new net.minecraft.loot.context.LootContext.Builder(w).random(w.getRandom()).parameter(net.minecraft.loot.context.LootContextParameters.ORIGIN,at)

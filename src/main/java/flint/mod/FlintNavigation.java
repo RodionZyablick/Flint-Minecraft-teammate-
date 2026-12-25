@@ -28,4 +28,9 @@ final class FlintNavigation extends MobNavigation {
         }
         return path;
     }
+    /** Vanilla keeps an old finished path over the same blocks and then refuses to move. */
+    @Override public boolean startMovingAlong(Path path,double speed){
+        if(isIdle())stop();
+        return super.startMovingAlong(path,speed);
+    }
 }
