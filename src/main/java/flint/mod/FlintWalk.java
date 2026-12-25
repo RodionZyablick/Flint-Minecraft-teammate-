@@ -17,7 +17,7 @@ final class FlintWalk {
     private Vec3d anchor, previousOwner, heading;
     private int travelEnd, formationSide, yieldUntil, nextYield, nextBuildingCheck;
     private BlockPos followGoal;
-    private int farSince=-1, misses;
+    private int misses;
     private static final double WAIT_DISTANCE_SQ=36, RESUME_DISTANCE_SQ=16;
     FlintWalk(FlintEntity f){flint=f;}
     boolean guiding(){return guiding;}
@@ -34,7 +34,7 @@ final class FlintWalk {
     }
     void stop(){
         if(guiding||following)flint.getNavigation().stop();
-        flint.setSprinting(false);farSince=-1;
+        flint.setSprinting(false);
         guiding=false;following=false;waitingForPlayer=false;yieldUntil=0;followGoal=null;
     }
     private void finish(PlayerEntity owner,String line){
@@ -94,11 +94,6 @@ final class FlintWalk {
             return;
         }
         if(!(flint.getWorld() instanceof ServerWorld world))return;
-        // Left far behind for two seconds: turn up behind the owner instead of staying lost.
-        if(gap>256){
-            if(farSince<0)farSince=ticks;
-            else if(ticks-farSince>=40&&ticks%10==0&&catchUp(world,owner)){stop();return;}
-        }else farSince=-1;
         if(gap>576){
             if(following)stop();
             return;
@@ -124,27 +119,6 @@ final class FlintWalk {
         Path p=flint.getNavigation().findPathTo(owner,1);
         if(p!=null&&p.reachesTarget()&&flint.getNavigation().startMovingAlong(p,pace)){following=true;misses=0;}
         else{misses++;if(following)stop();}
-    }
-    private boolean catchUp(ServerWorld w,PlayerEntity owner){
-        if(!owner.isOnGround()||owner.hasVehicle()||flint.hasVehicle()||flint.isLeashed())return false;
-        var look=owner.getRotationVec(1).multiply(1,0,1).normalize();
-        var center=owner.getBlockPos();
-        BlockPos best=null;double score=Double.MAX_VALUE;
-        for(int x=-5;x<=5;x++)for(int z=-5;z<=5;z++)for(int y=-1;y<=1;y++){
-            int far=x*x+z*z;
-            if(far<6||far>25)continue;
-            // Prefer out of sight, then close by.
-            double s=far+(look.x*x+look.z*z>0?100:0)+Math.abs(y);
-            if(s>=score)continue;
-            var pos=center.add(x,y,z);
-            if(!FlintCover.footing(w,pos)||!w.isAir(pos)||!w.isAir(pos.up()))continue;
-            best=pos;score=s;
-        }
-        if(best==null)return false;
-        flint.getNavigation().stop();
-        flint.refreshPositionAndAngles(best.getX()+.5,best.getY(),best.getZ()+.5,flint.getYaw(),flint.getPitch());
-        flint.setVelocity(Vec3d.ZERO);
-        return true;
     }
     private static Vec3d side(Vec3d heading){return new Vec3d(heading.z,0,-heading.x);}
 

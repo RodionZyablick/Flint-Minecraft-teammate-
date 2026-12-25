@@ -86,7 +86,7 @@ final class FlintBuilderProgress {
         sync(flint);
         int xp=result.progress().xp();
         flint.homeLine(p,Text.translatable("flint.mine.xp",result.gained(),xp,FlintSkillTree.MAX_XP));
-        if(before<FlintEntity.IRON_XP&&xp>=FlintEntity.IRON_XP)p.sendMessage(Text.translatable("flint.mine.iron_unlocked"),false);
+        if(before<FlintEntity.VEIN_XP&&xp>=FlintEntity.VEIN_XP)p.sendMessage(Text.translatable("flint.mine.vein_unlocked"),false);
     }
 
     void write(NbtCompound nbt){

@@ -10,7 +10,7 @@ import net.minecraft.world.World;
  */
 final class FlintControl {
     // Append only: these names are used by the client screens.
-    enum Action { FOLLOW, WAIT, BUILD, STOP, SCOUT, QUIET, TALK, BUILDER, FARMER, HOME, MARK_HOME, DEPOSIT, PICK_RESOURCE, TORCH, TAKE_CHEST, CRAFT_STICKS, CRAFT_PICK, CRAFT_TORCH, MINER, STORY }
+    enum Action { FOLLOW, WAIT, BUILD, STOP, SCOUT, QUIET, TALK, BUILDER, FARMER, HOME, MARK_HOME, DEPOSIT, PICK_RESOURCE, TORCH, TAKE_CHEST, CRAFT_STICKS, CRAFT_PICK, CRAFT_TORCH, MINER, STORY, FISH, PET, PLAY }
     private FlintControl(){}
 
     static void submit(MinecraftServer server,java.util.UUID player,int entity,Action action){

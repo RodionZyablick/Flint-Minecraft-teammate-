@@ -14,7 +14,7 @@ final class FlintNeoForgeClient {
             var result=FlintClient.useBlock(e.getEntity(),e.getLevel(),e.getHand(),e.getHitVec());
             if(result!=ActionResult.PASS){e.setCancellationResult(result);e.setCanceled(true);}
         });
-        NeoForge.EVENT_BUS.addListener((PlayerInteractEvent.EntityInteractSpecific e)->{
+        NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.HIGHEST,(PlayerInteractEvent.EntityInteractSpecific e)->{
             var result=FlintClient.useEntity(e.getEntity(),e.getLevel(),e.getHand(),e.getTarget());
             if(result!=ActionResult.PASS){e.setCancellationResult(result);e.setCanceled(true);}
         });

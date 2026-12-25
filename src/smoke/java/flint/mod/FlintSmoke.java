@@ -40,6 +40,10 @@ final class FlintSmoke {
             try{
                 switch(String.valueOf(System.getenv("FLINT_SCENARIO"))){
                     case "stress" -> FlintStress.run();
+                    case "duty" -> FlintDays.duty();
+                    case "trust" -> FlintDays.trust();
+                    case "wild" -> FlintDays.wild();
+                    case "life" -> FlintDays.life();
                     case "together" -> {enter();companionship();}
                     default -> run();
                 }
@@ -51,6 +55,7 @@ final class FlintSmoke {
         thread.start();
     }
     static void say(String s){
+        if(s.startsWith("says "))FlintDays.lastLine=s.length()>200?s.substring(0,200):s;
         System.out.println("FLINT_SMOKE "+s);
         try{java.nio.file.Files.writeString(MC.runDirectory.toPath().resolve("smoke-result.txt"),s+"\n",
             java.nio.file.StandardOpenOption.CREATE,java.nio.file.StandardOpenOption.APPEND);}
@@ -140,11 +145,6 @@ final class FlintSmoke {
         await("miner training turns on",5,()->actor().minerActive());
         give(0,Items.STONE_PICKAXE,1);
         var coal=server(()->oreSpot());
-        put(coal,Blocks.IRON_ORE);
-        order(FlintControl.Action.PICK_RESOURCE);
-        click(coal);
-        sleep(1500);
-        check("untrained Flint refuses iron",server(()->world().getBlockState(coal).isOf(Blocks.IRON_ORE)&&!serverActor().gather().active()));
         put(coal,Blocks.COAL_ORE);
         // Walk the wheel with the keyboard: Work, then Collect.
         client(()->{MC.setScreen(new FlintActionScreen(actor()));return null;});
@@ -236,7 +236,7 @@ final class FlintSmoke {
             var p=MC.getServer().getPlayerManager().getPlayerList().get(0);
             p.networkHandler.requestTeleport(cell.getX()+.5,cell.getY(),cell.getZ()+.5,0,0);
             p.getInventory().setStack(1,new ItemStack(Items.COBBLESTONE,40));
-            var f=serverActor();f.refreshPositionAndAngles(cell.getX()-1.5,cell.getY(),cell.getZ()-1.5,0,0);f.setSitting(true);
+            var f=serverActor();f.life().talkative(0);f.refreshPositionAndAngles(cell.getX()-1.5,cell.getY(),cell.getZ()-1.5,0,0);f.setSitting(true);
             return null;
         });
         client(()->{MC.player.getInventory().selectedSlot=1;return null;});
@@ -314,21 +314,23 @@ final class FlintSmoke {
     static void createWorld(){
         var options=MC.options;
         options.getViewDistance().setValue(4);
+        boolean wild="wild".equals(System.getenv("FLINT_SCENARIO"));
+        long seed=wild&&System.getenv("FLINT_SEED")!=null?Long.parseLong(System.getenv("FLINT_SEED")):1;
         var name="smoke-"+System.currentTimeMillis();
         //#if MC>=1.19.3
         var info=new LevelInfo(name,GameMode.SURVIVAL,false,Difficulty.PEACEFUL,false,new GameRules(),net.minecraft.resource.DataConfiguration.SAFE_MODE);
         java.util.function.Function<net.minecraft.registry.DynamicRegistryManager,net.minecraft.world.dimension.DimensionOptionsRegistryHolder> flat=
-            r->r.get(RegistryKeys.WORLD_PRESET).entryOf(WorldPresets.FLAT).value().createDimensionsRegistryHolder();
+            r->r.get(RegistryKeys.WORLD_PRESET).entryOf(wild?WorldPresets.DEFAULT:WorldPresets.FLAT).value().createDimensionsRegistryHolder();
         //#endif
         //#if MC>=1.20.3
-        MC.createIntegratedServerLoader().createAndStart(name,info,new GeneratorOptions(1,false,false),flat,MC.currentScreen);
+        MC.createIntegratedServerLoader().createAndStart(name,info,new GeneratorOptions(seed,wild,false),flat,MC.currentScreen);
         //#elseif MC>=1.19.3
-        MC.createIntegratedServerLoader().createAndStart(name,info,new GeneratorOptions(1,false,false),flat);
+        MC.createIntegratedServerLoader().createAndStart(name,info,new GeneratorOptions(seed,wild,false),flat);
         //#else
         var info=new LevelInfo(name,GameMode.SURVIVAL,false,Difficulty.PEACEFUL,false,new GameRules(),net.minecraft.resource.DataPackSettings.SAFE_MODE);
         var registries=net.minecraft.util.registry.DynamicRegistryManager.createAndLoad().toImmutable();
         MC.createIntegratedServerLoader().createAndStart(name,info,registries,
-            registries.get(net.minecraft.util.registry.Registry.WORLD_PRESET_KEY).entryOf(WorldPresets.FLAT).value().createGeneratorOptions(1,false,false));
+            registries.get(net.minecraft.util.registry.Registry.WORLD_PRESET_KEY).entryOf(wild?WorldPresets.DEFAULT:WorldPresets.FLAT).value().createGeneratorOptions(seed,wild,false));
         //#endif
     }
 }

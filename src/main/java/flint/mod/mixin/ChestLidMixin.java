@@ -9,6 +9,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(ChestBlockEntity.class)
 abstract class ChestLidMixin {
+    // Cosmetic only: if another mod replaces this method, the lid just does not move.
     @Inject(method="getAnimationProgress(F)F",at=@At("RETURN"),cancellable=true)
     private void flint$visibleLid(float tickDelta,CallbackInfoReturnable<Float> result){
         float vanilla=result.getReturnValueF();

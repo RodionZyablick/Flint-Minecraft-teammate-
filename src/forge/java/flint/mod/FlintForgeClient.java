@@ -12,7 +12,7 @@ final class FlintForgeClient {
         MinecraftForge.EVENT_BUS.addListener((PlayerInteractEvent.RightClickBlock e)->{
             if(!e.isCanceled())FlintForge.answer(e,FlintClient.useBlock(e.getEntity(),e.getLevel(),e.getHand(),e.getHitVec()));
         });
-        MinecraftForge.EVENT_BUS.addListener((PlayerInteractEvent.EntityInteractSpecific e)->
+        MinecraftForge.EVENT_BUS.addListener(net.minecraftforge.eventbus.api.EventPriority.HIGHEST,(PlayerInteractEvent.EntityInteractSpecific e)->
             FlintForge.answer(e,FlintClient.useEntity(e.getEntity(),e.getLevel(),e.getHand(),e.getTarget())));
     }
 }

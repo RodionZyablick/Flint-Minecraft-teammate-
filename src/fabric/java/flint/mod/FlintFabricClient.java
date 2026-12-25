@@ -9,6 +9,9 @@ public final class FlintFabricClient implements ClientModInitializer {
     @Override public void onInitializeClient(){
         FlintClient.registerRenderer(EntityRendererRegistry::register);
         UseBlockCallback.EVENT.register(FlintClient::useBlock);
-        UseEntityCallback.EVENT.register((p,w,h,target,hit)->FlintClient.useEntity(p,w,h,target));
+        // Before mods that also use Shift + right click on creatures, such as those that carry them.
+        var first=FlintMod.id("first");
+        UseEntityCallback.EVENT.addPhaseOrdering(first,net.fabricmc.fabric.api.event.Event.DEFAULT_PHASE);
+        UseEntityCallback.EVENT.register(first,(p,w,h,target,hit)->FlintClient.useEntity(p,w,h,target));
     }
 }

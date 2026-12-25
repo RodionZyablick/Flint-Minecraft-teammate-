@@ -50,6 +50,64 @@ public final class FlintEntity extends TameableEntity {
     private final FlintLoadout loadout=new FlintLoadout(this);
     private final FlintGuard guard=new FlintGuard(this,loadout);
     private final FlintCave cave=new FlintCave(this);
+    private final FlintRecovery recovery=new FlintRecovery(this);
+    private static final TrackedData<String> SAYS=DataTracker.registerData(FlintEntity.class,TrackedDataHandlerRegistry.STRING);
+    private static final TrackedData<Byte> REST=DataTracker.registerData(FlintEntity.class,TrackedDataHandlerRegistry.BYTE);
+    private final FlintLife life=new FlintLife(this);
+    FlintLife life(){return life;}
+    boolean isQuiet(){return quiet;}
+    String says(){return getDataTracker().get(SAYS);}
+    void silence(){getDataTracker().set(SAYS,"");}
+    /** 0 stands, 1 sits, 2 dozes. */
+    int restPose(){return getDataTracker().get(REST);}
+    void restPose(int pose){getDataTracker().set(REST,(byte)pose);}
+    /** A line of his own: a bubble over the head, and the chat or the strip above the hotbar. */
+    void speak(net.minecraft.server.network.ServerPlayerEntity owner,String line,boolean chat){
+        getDataTracker().set(SAYS,line);
+        mind.quietUntil(getWorld().getTime()+120);
+        Text name=getName();
+        owner.sendMessage(chat?Text.translatable("chat.type.text",name,line):Text.empty().append(name).append(": "+line),!chat);
+    }
+    void faceOwner(PlayerEntity owner){getLookControl().lookAt(owner,60,40);}
+    void turnTo(PlayerEntity owner){
+        float yaw=(float)(Math.atan2(owner.getZ()-getZ(),owner.getX()-getX())*180/Math.PI)-90f;
+        setYaw(yaw);bodyYaw=yaw;headYaw=yaw;
+    }
+    void delight(int ticks){emote(FlintMind.Eye.DELIGHT,ticks);}
+    void praised(PlayerEntity owner){homeLine(owner,Text.translatable("flint.say.praise_"+getRandom().nextInt(3)));}
+    boolean freeToPlay(){return isOnGround()&&!isTouchingWater()&&!hasJobOtherThanDeposit()&&!deposit.active()&&!hasVehicle()&&!isLeashed();}
+    private final FlintFishing fishing=new FlintFishing(this);
+    FlintFishing fishing(){return fishing;}
+    private final FlintCatchUp catchUp=new FlintCatchUp();
+    FlintCatchUp catchUp(){return catchUp;}
+    /** Following with nothing else to do: waiting, quiet and working companions stay where they are. */
+    boolean freeToFollow(){
+        return !quiet&&!isSitting()&&!hasJobOtherThanDeposit()&&!deposit.active()&&!hasVehicle()&&!isLeashed();
+    }
+    /** Left somewhere on purpose. Some jobs also sit, but that is not the owner's wish. */
+    boolean staysBehind(){
+        return hasVehicle()||isLeashed()||(quiet||isSitting())&&!hasJobOtherThanDeposit()&&!deposit.active();
+    }
+    /** Nobody to work for any more: the owner is far away or in another dimension. */
+    void dropWork(ServerWorld world){
+        life.endGame();fishing.stop(null,null);rhythm.stop(null,null);heart.silence();gather.stop(world,null,null);fetch.stop(null,null);
+        deposit.stop(null,null);scout.abandon();construction.abandon();
+        if(walk.guiding()){walk.stop();equipStack(EquipmentSlot.MAINHAND,ItemStack.EMPTY);setSitting(false);}
+    }
+    void prepareCatchUp(){
+        life.endGame();
+        guard.clearPose();dogVisit.clear();houseReaction.cancel();discovery.cancel();cover.cancel();hop.cancelPrep();
+        clearLedge();stopWave();walk.stop();getNavigation().stop();gaze=null;blockGaze=null;
+    }
+    @Override public boolean damage(net.minecraft.entity.damage.DamageSource source,float amount){
+        if(getWorld() instanceof ServerWorld world&&FlintGuardrail.get("the shield",false,()->guard.block(world,source,amount)))return false;
+        boolean hurt=super.damage(source,amount);
+        if(hurt&&!getWorld().isClient){
+            recovery.hurt(getWorld().getTime());
+            if(source.getAttacker()!=null&&source.getAttacker()==getOwner())life.struck();
+        }
+        return hurt;
+    }
     private final FlintAttention attention=new FlintAttention();
     private int visualDogAt;
     private static final TrackedData<Boolean> NOD=DataTracker.registerData(FlintEntity.class,TrackedDataHandlerRegistry.BOOLEAN);
@@ -126,6 +184,8 @@ public final class FlintEntity extends TameableEntity {
         var b=getDataTracker();
     //#endif
         define(b,TALKING,false);
+        define(b,SAYS,"");
+        define(b,REST,(byte)0);
         define(b,NOD,false);
         define(b,ENCLOSED,false);
         define(b,DEPOSIT_TARGET,java.util.Optional.empty());
@@ -224,11 +284,12 @@ public final class FlintEntity extends TameableEntity {
     @Override public boolean isBreedingItem(ItemStack stack){return false;}
     FlintConstruction construction(){return construction;}
     FlintBag bag(){return bag;}
-    @Override protected void dropInventory(){guard.clearPose();super.dropInventory();loadout.drop();bag.dropAll(this);}
+    FlintLoadout loadout(){return loadout;}
+    @Override protected void dropInventory(){fishing.stop(null,null);guard.clearPose();super.dropInventory();loadout.drop();bag.dropAll(this);}
     FlintGather gather(){return gather;}
     FlintFetch fetch(){return fetch;}
     FlintDeposit deposit(){return deposit;}
-    boolean hasJobOtherThanDeposit(){return fetch.active()||scouting()||gather.active()||construction.active()||midHop()||walk.guiding();}
+    boolean hasJobOtherThanDeposit(){return rhythm.active()||life.playing()||fishing.active()||fetch.active()||scouting()||gather.active()||construction.active()||midHop()||walk.guiding();}
     boolean fetching(){return fetch.active()||deposit.active();}
     void prepareFetch(){houseReaction.cancel();discovery.cancel();hop.cancelPrep();cover.cancel();walk.stop();clearLedge();stopWave();setSitting(false);}
     boolean scouting(){return scout.active();}
@@ -252,8 +313,8 @@ public final class FlintEntity extends TameableEntity {
     int builderXp(){return getDataTracker().get(BUILDER)&15;}
     boolean builderActive(){return (getDataTracker().get(BUILDER)&16)!=0;}
     void syncFarmer(int xp,boolean active){getDataTracker().set(FARMER,(byte)(xp+(active?16:0)));}
-    /** Miner experience after which Flint also accepts iron ore. */
-    static final int IRON_XP=3;
+    /** Miner experience after which Flint follows a whole vein instead of its first blocks. */
+    static final int VEIN_XP=3;
     void syncMiner(int xp,boolean active){getDataTracker().set(MINER,(byte)(xp+(active?16:0)));}
     int minerXp(){return getDataTracker().get(MINER)&15;}
     boolean minerActive(){return (getDataTracker().get(MINER)&16)!=0;}
@@ -261,15 +322,15 @@ public final class FlintEntity extends TameableEntity {
     int farmerXp(){return getDataTracker().get(FARMER)&15;}
     void coalOffer(PlayerEntity owner,BlockPos pos){
         stopWave();
-        homeLine(owner,"flint.mine.offer");
+        homeLine(owner,Text.translatable("flint.mine.offer",getWorld().getBlockState(pos).getBlock().getName()));
         emote(FlintMind.Eye.CURIOUS,42);
         getLookControl().lookAt(pos.getX()+.5,pos.getY()+.5,pos.getZ()+.5,34,28);
         swingHand(Hand.MAIN_HAND);
     }
-    void oreCollected(ServerWorld world,PlayerEntity owner,BlockPos pos,boolean iron){
-        homeLine(owner,iron?"flint.mine.done_iron":"flint.mine.done");
-        heart.countOre();
-        professions.ore(this,world,owner,pos,true);
+    void oreCollected(ServerWorld world,PlayerEntity owner,BlockPos last,Text ore,int blocks){
+        homeLine(owner,blocks>1?Text.translatable("flint.mine.done_many",ore,blocks):Text.translatable("flint.mine.done",ore));
+        for(int i=0;i<blocks;i++)heart.countOre();
+        professions.ore(this,world,owner,last,true);
         emote(FlintMind.Eye.DELIGHT,50);
     }
     boolean automaticWorkEnabled(){return !quiet&&!cave.paused();}
@@ -316,7 +377,7 @@ public final class FlintEntity extends TameableEntity {
         homeLine(p,Text.translatable(key));
     }
     void homeLine(PlayerEntity p,Text line){
-        var now=getWorld().getTime();mind.quietUntil(now+52);
+        var now=getWorld().getTime();mind.quietUntil(now+52);life.heardOther(now);
         if(p!=null&&line!=null)p.sendMessage(line,true);
         //#if SMOKE
         FlintSmoke.say("says "+line);
@@ -357,6 +418,7 @@ public final class FlintEntity extends TameableEntity {
         if(!getWorld().isClient){
             if(!(getWorld() instanceof ServerWorld server)||!FlintConstruction.local(server))return ActionResult.CONSUME;
             if(!isTamed()){setOwner(p);setSitting(false);homeLine(p,"flint.greeting");}
+            if(commandAccess(p)&&!p.isSneaking()&&!hasJobOtherThanDeposit()&&life.gift(server,p,p.getStackInHand(hand)))return ActionResult.CONSUME;
             if(commandAccess(p)&&!p.isSneaking()&&!deposit.active()){
                 p.openHandledScreen(new net.minecraft.screen.SimpleNamedScreenHandlerFactory(
                     (id, inv, user)->new FlintLoadoutHandler(id,inv,loadout),
@@ -383,6 +445,47 @@ public final class FlintEntity extends TameableEntity {
         long tick=w.getTime();
         if(!FlintConstruction.local(w)||!commandAccess(p)||tick<nextCommand||midHop())return;
         nextCommand=tick+5;
+        perform(w,p,action,tick);
+    }
+    /** An order heard in chat. Simple ones carry further than those that need the owner's pointing hand. */
+    void told(ServerWorld w,PlayerEntity p,FlintSpeech.Order order){
+        boolean near=getWorld()==w&&squaredDistanceTo(p)<=FlintSpeech.HEARING_SQ;
+        if(order.intent()==FlintSpeech.Intent.COME){
+            if(isSitting()||quiet||near||hasJobOtherThanDeposit()){
+                fishing.stop(null,null);life.endGame();life.getUp();
+                if(hasJobOtherThanDeposit()||deposit.active()){homeLine(p,"flint.menu.busy");return;}
+                quiet=false;setSitting(false);cave.resume();
+            }
+            if(!near&&p instanceof net.minecraft.server.network.ServerPlayerEntity caller)FlintCatchUp.bring(this,caller);
+            else getNavigation().startMovingTo(p,1.2);
+            homeLine(p,"flint.say.come");return;
+        }
+        if(!near){p.sendMessage(Text.translatable("flint.say.far"),false);return;}
+        if(midHop())return;
+        switch(order.intent()){
+            case STOP -> perform(w,p,FlintControl.Action.STOP,w.getTime());
+            case WAIT -> {fishing.stop(null,null);perform(w,p,FlintControl.Action.WAIT,w.getTime());}
+            case FOLLOW -> {fishing.stop(null,null);perform(w,p,FlintControl.Action.FOLLOW,w.getTime());}
+            case FISH -> perform(w,p,FlintControl.Action.FISH,w.getTime());
+            case HOME, SCOUT, TORCH -> {
+                if(!commandAccess(p)){homeLine(p,"flint.say.closer");return;}
+                perform(w,p,FlintControl.Action.valueOf(order.intent().name()),w.getTime());
+            }
+            case ORE, WOOD -> {
+                if(p.isCreative()){homeLine(p,"flint.say.survival");return;}
+                if(hasJobOtherThanDeposit()||deposit.active()){homeLine(p,"flint.menu.busy");return;}
+                if(order.intent()==FlintSpeech.Intent.ORE)FlintSeek.ore(w,p,this,order.ore());
+                else FlintSeek.tree(w,p,this);
+            }
+            case BAG -> bag.show(p);
+            case STATUS -> p.sendMessage(Text.translatable("flint.say.status."+(getHealth()<=FlintGuard.RETREAT_HEALTH?"hurt":getHealth()<getMaxHealth()?"scratched":"fine"),
+                (int)Math.ceil(getHealth()),(int)getMaxHealth()),false);
+            case PRAISE -> life.pet(p);
+            case HELP -> p.sendMessage(Text.translatable("flint.say.help"),false);
+            default -> {if(p instanceof net.minecraft.server.network.ServerPlayerEntity sp)life.converse(w,sp,order.text());}
+        }
+    }
+    private void perform(ServerWorld w,PlayerEntity p,FlintControl.Action action,long tick){
         dogVisit.clear();
         if(action!=FlintControl.Action.PICK_RESOURCE&&action!=FlintControl.Action.STOP)gather.clearResourcePick();
         if(action!=FlintControl.Action.DEPOSIT&&action!=FlintControl.Action.TAKE_CHEST&&action!=FlintControl.Action.STOP)deposit.clearPick();
@@ -413,9 +516,18 @@ public final class FlintEntity extends TameableEntity {
                 if(hasJobOtherThanDeposit()||deposit.active()){homeLine(p,"flint.menu.busy");return;}
                 FlintTorch.place(w,p,this);
             }
+            case PET -> life.pet(p);
+            case PLAY -> {if(p instanceof net.minecraft.server.network.ServerPlayerEntity sp)life.play(w,sp);}
+            case FISH -> {
+                if(hasJobOtherThanDeposit()||deposit.active()){homeLine(p,"flint.menu.busy");return;}
+                fishing.start(w,p);
+            }
             case STOP -> {
-                heart.silence();
+                if(heart.telling()){heart.silence();homeLine(p,"flint.follow");return;}
                 if(question==Question.HEART){question=null;heart.unanswered();}
+                if(rhythm.active()){rhythm.stop(p,"flint.rhythm.stopped");return;}
+                if(life.playing()){life.endGame();homeLine(p,"flint.follow");return;}
+                if(fishing.active()){fishing.stop(p,"flint.fish.done");return;}
                 boolean alreadyPaused=cave.paused();
                 cave.pause();
                 guard.clearPose();
@@ -456,6 +568,7 @@ public final class FlintEntity extends TameableEntity {
                 p.sendMessage(Text.translatable(scene.key((talkVariant++%2==0)?"talk_a":"talk_b")),false);
             }
             case FOLLOW, WAIT, QUIET -> {
+                fishing.stop(null,null);life.endGame();life.getUp();
                 if(construction.active()||gather.active()||fetching()||scouting()||walk.guiding()){
                     homeLine(p,"flint.menu.busy");return;
                 }
@@ -480,26 +593,26 @@ public final class FlintEntity extends TameableEntity {
     // No bag, weapon, armor, shield, health, effects or temporary jobs here.
     NbtCompound saveContinuity(){
         NbtCompound saved=new NbtCompound();
-        professions.write(saved);lessons.write(saved);heart.write(saved);
+        professions.write(saved);lessons.write(saved);heart.write(saved);life.write(saved);
         if(hasCustomName())saved.putString("FlintName",Compat.toJson(getCustomName(),getWorld()));
         return saved;
     }
     void restoreContinuity(NbtCompound saved){
-        professions.read(saved);professions.sync(this);lessons.read(saved);heart.read(saved);
+        professions.read(saved);professions.sync(this);lessons.read(saved);heart.read(saved);life.read(saved);
         if(saved.contains("FlintName",8)){
             try{setCustomName(Compat.fromJson(saved.getString("FlintName"),getWorld()));}
             catch(RuntimeException ignored){/* Keep the default name if the persisted component is invalid. */}
         }
     }
     @Override public void writeCustomDataToNbt(NbtCompound nbt){
-        super.writeCustomDataToNbt(nbt);professions.write(nbt);lessons.write(nbt);bag.write(nbt);loadout.write(nbt);snack.write(nbt);heart.write(nbt);
+        super.writeCustomDataToNbt(nbt);professions.write(nbt);lessons.write(nbt);bag.write(nbt);loadout.write(nbt);snack.write(nbt);heart.write(nbt);life.write(nbt);
         if(quiet)nbt.putBoolean("FlintQuiet",true);
         gather.writeWheatBed(nbt);
         if(cave.paused())nbt.putBoolean("FlintCavePaused",true);
         if(home!=null&&homeDimension!=null){nbt.putLong("FlintHome",home.asLong());nbt.putString("FlintHomeDimension",homeDimension.toString());}
     }
     @Override public void readCustomDataFromNbt(NbtCompound nbt){
-        super.readCustomDataFromNbt(nbt);professions.read(nbt);professions.sync(this);lessons.read(nbt);bag.read(nbt);loadout.read(nbt);snack.read(nbt);heart.read(nbt);
+        super.readCustomDataFromNbt(nbt);professions.read(nbt);professions.sync(this);lessons.read(nbt);bag.read(nbt);loadout.read(nbt);snack.read(nbt);heart.read(nbt);life.read(nbt);
         quiet=nbt.getBoolean("FlintQuiet");quietSince=-1;if(quiet)setSitting(true);
         gather.readWheatBed(nbt);
         if(nbt.getBoolean("FlintCavePaused"))cave.pause();else cave.resume();
@@ -544,7 +657,10 @@ public final class FlintEntity extends TameableEntity {
         if(quiet&&quietSince<0)quietSince=tick;
         int fallback=quiet&&!cue.urgent()?FlintMind.resting(true,squaredDistanceTo(owner),tick-quietSince).id:reaction.eyes();
         getDataTracker().set(EYES,(byte)(tick<expressiveUntil&&!cue.urgent()?expression:fallback));
-        if(reaction.line()!=null)owner.sendMessage(Text.translatable(reaction.line()),true);
+        // He has livelier words of his own for these.
+        boolean own=life.speaks()&&topic==null&&(cue==FlintMind.Cue.CREEPER||cue==FlintMind.Cue.RAIN||cue==FlintMind.Cue.DARK);
+        if(reaction.line()!=null&&!own)life.heardOther(tick);
+        if(reaction.line()!=null&&!own)owner.sendMessage(Text.translatable(reaction.line()),true);
     }
     private void stopWave(){
         if(getDataTracker().get(WAVE))getDataTracker().set(WAVE,false);
@@ -570,7 +686,7 @@ public final class FlintEntity extends TameableEntity {
             waveUntil=world.getTime()+FlintSocial.GESTURE_TICKS;
             getDataTracker().set(WAVE,true);
             emote(FlintMind.Eye.TENDER,38);
-            homeLine(owner,cue==FlintSocial.Cue.REUNION?"flint.social.back":"flint.social.hello_"+Math.floorMod(helloVariant++,3));
+            if(!life.instead(cue==FlintSocial.Cue.REUNION?"social.back":"social.hello"))homeLine(owner,cue==FlintSocial.Cue.REUNION?"flint.social.back":"flint.social.hello_"+Math.floorMod(helloVariant++,3));
         }
         if(getDataTracker().get(WAVE))getLookControl().lookAt(owner,38,26);
     }
@@ -602,7 +718,7 @@ public final class FlintEntity extends TameableEntity {
     private void recover(World w,Throwable problem){
         restUntil=w.getTime()+200;
         FlintGuardrail.report("his own thinking",problem);
-        for(Runnable step:new Runnable[]{()->rhythm.stop(null,null),()->construction.abort(),()->fetch.stop(null,null),()->deposit.stop(null,null),
+        for(Runnable step:new Runnable[]{()->rhythm.stop(null,null),life::endGame,()->fishing.stop(null,null),()->restPose(0),this::silence,()->construction.abort(),()->fetch.stop(null,null),()->deposit.stop(null,null),
             scout::abort,()->{if(w instanceof ServerWorld s)gather.stop(s,null,null);},hop::abort,houseReaction::cancel,discovery::cancel,cover::cancel,
             dogVisit::clear,()->enclosure.reset(true),walk::stop,heart::silence,()->getNavigation().stop(),
             ()->{question=null;gaze=null;blockGaze=null;equipStack(EquipmentSlot.MAINHAND,ItemStack.EMPTY);}})
@@ -624,8 +740,24 @@ public final class FlintEntity extends TameableEntity {
         }
         var answer=gesture.observe(p.getYaw(),p.getPitch());
         if(answer==flint.mod.learning.HeadGesture.Answer.NONE)return;
-        question=null;
-        boolean yes=answer==flint.mod.learning.HeadGesture.Answer.YES;
+        settle(w,p,answer==flint.mod.learning.HeadGesture.Answer.YES);
+    }
+    /** His question may wait for an answer; then he does not start anything else. */
+    boolean asking(){return question!=null;}
+    /** "Yes" or "no" typed in chat works like a nod or a shake of the head. */
+    boolean answerAloud(ServerWorld w,PlayerEntity p,String said){
+        if(question==null||w!=getWorld()||squaredDistanceTo(p)>400)return false;
+        String word=said.strip().split(" ")[0];
+        boolean yes=java.util.Set.of("да","ага","угу","давай","конечно","ладно","хорошо","yes","yeah","yep","ok","okay","sure").contains(word);
+        if(!yes&&!java.util.Set.of("нет","неа","не","no","nope","nah").contains(word))return false;
+        settle(w,p,yes);return true;
+    }
+    boolean tale(PlayerEntity p){
+        if(hasJobOtherThanDeposit()||deposit.active()||quiet||question!=null||isSitting()||heart.telling())return false;
+        walk.stop();heart.story(p,getWorld().getTime());return true;
+    }
+    private void settle(ServerWorld w,PlayerEntity p,boolean yes){
+        var q=question;question=null;
         switch(q){
             case RHYTHM -> {if(yes)rhythm.accept(w,p);else rhythm.decline(p);}
             case FENCE -> construction.answerFence(p,w,yes);
@@ -675,6 +807,9 @@ public final class FlintEntity extends TameableEntity {
         if(pendingCompassSwing){pendingCompassSwing=false;swingHand(Hand.MAIN_HAND);}
         PlayerEntity player=getOwner() instanceof PlayerEntity p?p:null;
         snack.observe(player);
+        if(w instanceof ServerWorld lifeWorld)life.tick(lifeWorld,player instanceof net.minecraft.server.network.ServerPlayerEntity sp?sp:null,
+            !hasJobOtherThanDeposit()&&!deposit.active()&&!enclosure.active()&&ledgeSpot==null&&!(gaze instanceof HostileEntity foe&&foe.isAlive()));
+        if(w instanceof ServerWorld healWorld)recovery.tick(healWorld,player);
         if(enclosure.active()){
             boolean otherJob=deposit.active()||hasJobOtherThanDeposit();
             if(otherJob||quiet||isSitting()||player==null||!player.isAlive()||player.isSpectator()
@@ -697,6 +832,8 @@ public final class FlintEntity extends TameableEntity {
             if(scout.active()){clearLedge();socialTick(w,player);scout.tick(server,player);return;}
             if(gather.active()){clearLedge();socialTick(w,player);gather.tick(server,player);return;}
             if(rhythm.active()){clearLedge();socialTick(w,player);rhythm.tick(server,player);return;}
+            if(life.playing()){clearLedge();life.playTick(server,player);if(life.playing())return;}
+            if(fishing.active()){clearLedge();fishing.tick(server,player);if(fishing.active())return;}
             construction.tick(server,player);
         }
         if(construction.active()){clearLedge();socialTick(w,player);return;}
@@ -716,11 +853,17 @@ public final class FlintEntity extends TameableEntity {
             boolean settled=availableForFenceOffer()&&!deposit.active()&&!enclosure.active()&&!dogVisit.active()
                 &&!getDataTracker().get(TALKING)&&!owner.isSleeping();
             rhythm.consider(calm,owner,settled);
-            if(question==null)heart.idle(calm,owner,settled&&!rhythm.asking()&&!owner.isCreative());
+            if(question==null&&!life.asking())heart.idle(calm,owner,settled&&!rhythm.asking()&&!owner.isCreative());
         }
-        if(w instanceof ServerWorld guardWorld&&!quiet&&!isSitting()&&!cave.paused()&&ledgeSpot==null
-            &&!hasJobOtherThanDeposit()&&!deposit.active()&&!enclosure.active()&&guard.respond(guardWorld,owner)){
+        if(w instanceof ServerWorld guardWorld&&!cave.paused()
+            &&!hasJobOtherThanDeposit()&&!deposit.active()&&!enclosure.active()
+            &&guard.respond(guardWorld,owner,!quiet&&!isSitting()&&ledgeSpot==null)){
             stopWave();return;
+        }
+        if(life.settled()&&!hasJobOtherThanDeposit()&&!deposit.active()){
+            walk.stop();stopWave();
+            if(restPose()==1)getLookControl().lookAt(owner,20,20);
+            return;
         }
         if(w instanceof ServerWorld caveWorld&&!quiet&&!isSitting()&&!walk.guiding()
             &&!owner.isSleeping()&&ledgeSpot==null&&!hasJobOtherThanDeposit()&&!deposit.active()
@@ -775,7 +918,7 @@ public final class FlintEntity extends TameableEntity {
                 stopWave();
                 boolean morning=resting==FlintRest.Cue.MORNING;
                 emote(morning?FlintMind.Eye.TENDER:FlintMind.Eye.SQUINT,morning?36:60);
-                homeLine(owner,morning?"flint.rest.morning":"flint.rest.night");
+                if(!life.instead(morning?"time.morning":"owner.sleep"))homeLine(owner,morning?"flint.rest.morning":"flint.rest.night");
                 getLookControl().lookAt(owner,28,19);
             }
             if(close&&owner.isSleeping()&&restCue.settling()&&isOnGround()){
@@ -826,6 +969,7 @@ public final class FlintEntity extends TameableEntity {
             var steady=attention.update(gaze.getUuid(),gaze.getEyePos());
             getLookControl().lookAt(steady.x,steady.y,steady.z,26,14);
         }
+        else if(life.view()!=null)getLookControl().lookAt(life.view().x,life.view().y,life.view().z,20,20);
         else if(blockGaze!=null)getLookControl().lookAt(blockGaze.x,blockGaze.y,blockGaze.z,30,25);
         else if(!walk.guiding()&&!escapingRain&&context.shareSpyglass(owner,this)) { /* shared sight takes priority */ }
         else if(rainBeat()==FlintRainFace.Beat.RELIEF&&!walk.guiding()&&squaredDistanceTo(owner)<42&&canSee(owner))

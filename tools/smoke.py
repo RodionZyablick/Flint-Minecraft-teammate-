@@ -5,6 +5,7 @@
     python3 tools/smoke.py 1.21.1-fabric 1.20-forge 1.21-neoforge ...
 
 A target is "<minecraft>-<loader>" for any supported Minecraft version, not only those Flint is compiled against.
+Add ":together", ":duty", ":trust", ":life", ":wild" (seed in FLINT_SEED) or ":stress" for another scenario than the basic one.
 Everything is downloaded into build/smoke. Linux only; without a display each client gets its own Xvfb.
 JAVA17_HOME / JAVA21_HOME select the runtimes.
 """
@@ -109,12 +110,13 @@ def flatten(args):
 
 
 def run(name):
+    name, _, scenario = name.partition(':')
     mc, loader = name.split('-')
     target = next(t for t in TARGETS if key(t['from']) <= key(mc) < key(t['before']))
     versions = target if mc == target['minecraft'] else EXTRA[mc]
     home, vanilla, profile, classpath, version_name = install(
         mc, loader, PROPS['fabric_loader'] if loader == 'fabric' else versions[loader], target['java'])
-    game = WORK / 'runs' / name
+    game = WORK / 'runs' / (f'{name}-{scenario}' if scenario else name)
     shutil.rmtree(game, ignore_errors=True); (game / 'mods').mkdir(parents=True)
     (game / 'libraries').symlink_to(home / 'libraries')  # some Forge builds look for it next to the game
     shutil.copy(ROOT / f"build/smoke-libs/flint-companion-{loader}-{target['minecraft']}-{PROPS['mod_version']}.jar", game / 'mods')
@@ -135,8 +137,9 @@ def run(name):
     command = [java(target['java']), '-Xmx1500m', *map(fill, jvm), profile['mainClass'], *map(fill, args)]
     if not os.environ.get('DISPLAY'): command = ['xvfb-run', '-a', '-s', '-screen 0 1280x720x24', *command]
     with open(game / 'console.log', 'w') as log:
-        process = subprocess.Popen(command, cwd=game, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-        try: process.wait(300)
+        process = subprocess.Popen(command, cwd=game, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+                                   env={**os.environ, 'FLINT_SCENARIO': scenario or os.environ.get('FLINT_SCENARIO', '')})
+        try: process.wait(420)
         except subprocess.TimeoutExpired: os.killpg(process.pid, signal.SIGKILL)
     result = game / 'smoke-result.txt'
     lines = result.read_text().splitlines() if result.exists() else ['the game did not reach the test']

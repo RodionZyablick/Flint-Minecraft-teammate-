@@ -5,6 +5,7 @@ import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.inventory.Inventories;
 import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.recipe.RecipeType;
 import net.minecraft.server.world.ServerWorld;
@@ -112,6 +113,137 @@ final class Compat {
         tool.damage(1,w.getRandom(),null,()->{tool.decrement(1);tool.setDamage(0);});
         //#else
         if(tool.damage(1,w.getRandom(),null)){tool.decrement(1);tool.setDamage(0);}
+        //#endif
+    }
+    static void wear(ItemStack tool,ServerWorld w,int points){for(int i=0;i<points&&!tool.isEmpty();i++)wear(tool,w);}
+
+    static net.minecraft.registry.tag.TagKey<net.minecraft.block.Block> blockTag(String namespace,String path){
+        //#if MC>=1.19.3
+        return net.minecraft.registry.tag.TagKey.of(net.minecraft.registry.RegistryKeys.BLOCK,id(namespace,path));
+        //#else
+        return net.minecraft.registry.tag.TagKey.of(net.minecraft.util.registry.Registry.BLOCK_KEY,id(namespace,path));
+        //#endif
+    }
+    static boolean pickaxe(ItemStack stack){
+        return stack.getItem() instanceof net.minecraft.item.PickaxeItem
+            //#if MC>=1.19.4
+            ||stack.isIn(net.minecraft.registry.tag.ItemTags.PICKAXES)
+            //#endif
+            ;
+    }
+    static boolean axe(ItemStack stack){
+        return stack.getItem() instanceof net.minecraft.item.AxeItem
+            //#if MC>=1.19.4
+            ||stack.isIn(net.minecraft.registry.tag.ItemTags.AXES)
+            //#endif
+            ;
+    }
+    static boolean sword(ItemStack stack){
+        return stack.getItem() instanceof net.minecraft.item.SwordItem
+            //#if MC>=1.19.4
+            ||stack.isIn(net.minecraft.registry.tag.ItemTags.SWORDS)
+            //#endif
+            ;
+    }
+    static boolean bypassesShield(net.minecraft.entity.damage.DamageSource source){
+        //#if MC>=1.19.4
+        return source.isIn(net.minecraft.registry.tag.DamageTypeTags.BYPASSES_SHIELD);
+        //#else
+        return source.bypassesArmor();
+        //#endif
+    }
+    /** Same base damage a player deals with this item. */
+    static float damage(ItemStack weapon){
+        double[] total={1};
+        //#if MC>=1.20.5
+        weapon.getOrDefault(net.minecraft.component.DataComponentTypes.ATTRIBUTE_MODIFIERS,net.minecraft.component.type.AttributeModifiersComponent.DEFAULT)
+            .applyModifiers(net.minecraft.entity.EquipmentSlot.MAINHAND,(attribute,modifier)->{
+                if(attribute.equals(net.minecraft.entity.attribute.EntityAttributes.GENERIC_ATTACK_DAMAGE)
+                    &&modifier.operation()==net.minecraft.entity.attribute.EntityAttributeModifier.Operation.ADD_VALUE)total[0]+=modifier.value();
+            });
+        //#else
+        for(var modifier:weapon.getAttributeModifiers(net.minecraft.entity.EquipmentSlot.MAINHAND).get(net.minecraft.entity.attribute.EntityAttributes.GENERIC_ATTACK_DAMAGE))
+            if(modifier.getOperation()==net.minecraft.entity.attribute.EntityAttributeModifier.Operation.ADDITION)total[0]+=modifier.getValue();
+        //#endif
+        return (float)total[0];
+    }
+    /** One melee hit with the weapon's own damage and its damage enchantments. */
+    static boolean strike(ServerWorld w,net.minecraft.entity.LivingEntity attacker,net.minecraft.entity.LivingEntity target,ItemStack weapon){
+        var source=attackBy(attacker);
+        //#if MC>=1.21
+        if(!target.damage(source,net.minecraft.enchantment.EnchantmentHelper.getDamage(w,weapon,target,source,damage(weapon))))return false;
+        net.minecraft.enchantment.EnchantmentHelper.onTargetDamaged(w,target,source,weapon);
+        //#else
+        //#if MC>=1.20.5
+        float extra=net.minecraft.enchantment.EnchantmentHelper.getAttackDamage(weapon,target.getType());
+        //#else
+        float extra=net.minecraft.enchantment.EnchantmentHelper.getAttackDamage(weapon,target.getGroup());
+        //#endif
+        if(!target.damage(source,damage(weapon)+extra))return false;
+        int fire=net.minecraft.enchantment.EnchantmentHelper.getLevel(net.minecraft.enchantment.Enchantments.FIRE_ASPECT,weapon);
+        if(fire>0)target.setOnFireFor(fire*4);
+        //#endif
+        return true;
+    }
+    static boolean edible(ItemStack stack){
+        //#if MC>=1.20.5
+        return stack.contains(net.minecraft.component.DataComponentTypes.FOOD);
+        //#else
+        return stack.isFood();
+        //#endif
+    }
+    /** Zero for anything harmful, valuable, or that leaves a container behind. */
+    static int nutrition(ItemStack stack){
+        if(!edible(stack)||stack.getMaxCount()==1||stack.isOf(Items.HONEY_BOTTLE)||stack.isOf(Items.GOLDEN_CARROT)||stack.isOf(Items.CHORUS_FRUIT))return 0;
+        //#if MC>=1.20.5
+        var food=stack.get(net.minecraft.component.DataComponentTypes.FOOD);
+        //#if MC>=1.21
+        if(food.usingConvertsTo().isPresent())return 0;
+        //#endif
+        return food.effects().isEmpty()?food.nutrition():0;
+        //#else
+        var food=stack.getItem().getFoodComponent();
+        return food.getStatusEffects().isEmpty()?food.getHunger():0;
+        //#endif
+    }
+    /** What the owner could have pulled out with this rod. */
+    static List<ItemStack> fishing(ServerWorld w,net.minecraft.util.math.Vec3d at,ItemStack rod){
+        var table=net.minecraft.loot.LootTables.FISHING_GAMEPLAY;
+        //#if MC>=1.20
+        var context=new net.minecraft.loot.context.LootContextParameterSet.Builder(w).add(net.minecraft.loot.context.LootContextParameters.ORIGIN,at)
+            .add(net.minecraft.loot.context.LootContextParameters.TOOL,rod).build(net.minecraft.loot.context.LootContextTypes.FISHING);
+        //#else
+        var context=new net.minecraft.loot.context.LootContext.Builder(w).random(w.getRandom()).parameter(net.minecraft.loot.context.LootContextParameters.ORIGIN,at)
+            .parameter(net.minecraft.loot.context.LootContextParameters.TOOL,rod).build(net.minecraft.loot.context.LootContextTypes.FISHING);
+        //#endif
+        //#if MC>=1.20.5
+        return w.getServer().getReloadableRegistries().getLootTable(table).generateLoot(context);
+        //#elseif MC>=1.20
+        return w.getServer().getLootManager().getLootTable(table).generateLoot(context);
+        //#else
+        return w.getServer().getLootManager().getTable(table).generateLoot(context);
+        //#endif
+    }
+    /** Puts an entity somewhere else at once, in another dimension too, with everything it carries. */
+    static void move(Entity e,ServerWorld to,net.minecraft.util.math.Vec3d spot,float yaw){
+        if(e.getWorld()==to){
+            e.stopRiding();
+            e.refreshPositionAndAngles(spot.x,spot.y,spot.z,yaw,0);
+            e.setHeadYaw(yaw);e.setVelocity(net.minecraft.util.math.Vec3d.ZERO);
+            return;
+        }
+        //#if MC>=1.21
+        e.teleportTo(new net.minecraft.world.TeleportTarget(to,spot,net.minecraft.util.math.Vec3d.ZERO,yaw,0,net.minecraft.world.TeleportTarget.NO_OP));
+        //#else
+        // What the game's own teleport command does.
+        e.detach();
+        var copy=e.getType().create(to);
+        if(copy==null)return;
+        copy.copyFrom(e);
+        copy.refreshPositionAndAngles(spot.x,spot.y,spot.z,yaw,0);
+        copy.setHeadYaw(yaw);
+        e.setRemoved(Entity.RemovalReason.CHANGED_DIMENSION);
+        to.onDimensionChanged(copy);
         //#endif
     }
     static NbtCompound toNbt(net.minecraft.block.entity.BlockEntity block){

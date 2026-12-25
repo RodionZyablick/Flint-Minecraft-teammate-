@@ -46,8 +46,24 @@ public final class FlintMod {
 
     /** Forwarded by a mixin after a player placed a block. */
     public static void placed(World w,PlayerEntity p,BlockPos pos){
-        if(p!=null&&w instanceof net.minecraft.server.world.ServerWorld s)
-            FlintGuardrail.run("watching a placed block",()->FlintRhythm.placed(s,p,pos));
+        if(p==null||!(w instanceof net.minecraft.server.world.ServerWorld s))return;
+        FlintGuardrail.run("watching a placed block",()->FlintRhythm.placed(s,p,pos));
+        FlintGuardrail.run("watching the owner build",()->FlintLife.built(s,p));
+    }
+    // What the loaders report; each is guarded, so a mistake here never reaches the game.
+    static void serverTick(net.minecraft.server.MinecraftServer server){
+        FlintArrival.tick(server);
+        FlintGuardrail.run("catching up",()->FlintCatchUp.tick(server));
+    }
+    static void broke(World w,PlayerEntity p,BlockPos pos,net.minecraft.block.BlockState state){
+        if(p!=null&&w instanceof net.minecraft.server.world.ServerWorld s)FlintGuardrail.run("watching a broken block",()->FlintLife.broke(s,p,pos,state));
+    }
+    static void died(net.minecraft.entity.LivingEntity victim,net.minecraft.entity.damage.DamageSource source){
+        FlintGuardrail.run("noticing a death",()->FlintLife.someoneDied(victim,source));
+    }
+    static void chat(net.minecraft.server.network.ServerPlayerEntity sender,String said){
+        // Answer after the message itself has reached the chat.
+        sender.server.execute(()->FlintGuardrail.run("listening to the chat",()->FlintSpeech.hear(sender,said)));
     }
 
     /** First handler that answers wins, in the same order on every loader. */

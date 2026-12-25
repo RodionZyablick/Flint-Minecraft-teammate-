@@ -53,6 +53,7 @@ final class FlintBag implements net.minecraft.inventory.Inventory {
         return count;
     }
     boolean canStoreWhole(ItemStack stack){return !stack.isEmpty()&&capacity(stack)>=stack.getCount();}
+    boolean hasFreeSlot(){return slots.stream().anyMatch(ItemStack::isEmpty);}
     int store(ItemStack in){
         int rest=in.getCount();
         for(var slot:slots){

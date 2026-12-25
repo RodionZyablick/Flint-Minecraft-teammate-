@@ -27,7 +27,9 @@ final class FlintActionScreen extends Screen {
         Entry.act("craft_sticks",Items.STICK,CRAFT_STICKS),Entry.act("craft_pick",Items.WOODEN_PICKAXE,CRAFT_PICK),
         Entry.act("craft_torch",Items.COAL,CRAFT_TORCH)};
     private static final Entry[] CHEST={Entry.act("rad_take",Items.HOPPER,TAKE_CHEST),Entry.act("rad_put",Items.CHEST,DEPOSIT)};
-    private static final Entry[] DIALOGUE={Entry.act("talk",Items.PAPER,TALK),Entry.act("story",Items.WRITABLE_BOOK,STORY),Entry.act("quiet",Items.FEATHER,QUIET)};
+    private static final Entry[] DIALOGUE={Entry.act("talk",Items.PAPER,TALK),Entry.act("story",Items.WRITABLE_BOOK,STORY),
+        Entry.act("pet",Items.HEART_OF_THE_SEA,PET),Entry.act("play",Items.LEATHER_BOOTS,PLAY),
+        Entry.act("fish",Items.FISHING_ROD,FISH),Entry.act("quiet",Items.FEATHER,QUIET)};
     private static final Identifier SKIN=FlintMod.id("textures/entity/flint.png");
     private static final Identifier MARK=FlintMod.id("textures/gui/watermark.png");
     private static final Identifier[][] RINGS=new Identifier[7][];

@@ -64,14 +64,14 @@ final class FlintHeart {
             nextAnger=now+60;
             boolean owner=flint.getAttacker()==p;
             flint.feel(owner?FlintMind.Eye.ANGRY:FlintMind.Eye.DIZZY,50);
-            if(owner)flint.homeLine(p,"flint.feel.ouch");
+            if(owner)words(p,"flint.feel.ouch");
         }
         float current=p.getHealth(),drop=health<0?0:health-current;
         health=current;
         if(!p.isCreative()&&now>=nextHealthLine&&(drop>=6||drop>0&&current<=6)){
             nextHealthLine=now+300;
             flint.feel(current<=6?FlintMind.Eye.CRY:FlintMind.Eye.SURPRISE,70);
-            flint.homeLine(p,current<=6?"flint.feel.hold_on":"flint.feel.careful");
+            words(p,current<=6?"flint.feel.hold_on":"flint.feel.careful");
         }
         dance(w,p,now,quiet);
         if(now<nextLook)return;
@@ -128,7 +128,15 @@ final class FlintHeart {
         if(now>=nextQuestion&&!raining&&flint.squaredDistanceTo(p)<=25&&now-stillSince>=30&&!drowsy)question(p,now);
     }
     private void say(PlayerEntity p,FlintMind.Eye eye,String key,long now){
-        flint.feel(eye,70);flint.homeLine(p,key);nextReaction=now+200;
+        flint.feel(eye,70);words(p,key);nextReaction=now+200;
+    }
+    /** The same event seen by {@link FlintLife}, which has livelier Russian lines for it: one of them speaks, never both. */
+    private static final java.util.Map<String,String> LIVELY=java.util.Map.of("flint.feel.ouch","offended","flint.feel.hold_on","owner.hurt",
+        "flint.feel.thunder","weather.thunder","flint.feel.sleepy","owner.idle");
+    private void words(PlayerEntity p,String key){
+        String topic=LIVELY.get(key);
+        if(topic!=null&&flint.life().speaks())flint.life().event(topic,400);
+        else flint.homeLine(p,key);
     }
     /** Uses an old answer when its subject comes up. */
     private boolean recall(PlayerEntity p,Ask about,long now){
@@ -172,6 +180,7 @@ final class FlintHeart {
     private void tell(PlayerEntity p,long now,boolean free){
         if(!free||flint.squaredDistanceTo(p)>100){beat=-1;return;}
         flint.getLookControl().lookAt(p,30,25);
+        flint.life().heardOther(now);
         if(now<beatAt)return;
         if(telling<TALES.length){
             flint.feel(TALES[telling][beat],85);

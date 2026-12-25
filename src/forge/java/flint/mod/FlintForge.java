@@ -31,12 +31,17 @@ public final class FlintForge {
         });
         //#endif
         MinecraftForge.EVENT_BUS.addListener((TickEvent.ServerTickEvent e)->{
-            if(e.phase==TickEvent.Phase.END)FlintArrival.tick(e.getServer());
+            if(e.phase==TickEvent.Phase.END)FlintMod.serverTick(e.getServer());
         });
         MinecraftForge.EVENT_BUS.addListener((PlayerInteractEvent.RightClickBlock e)->
             answer(e,FlintMod.useBlock(e.getEntity(),e.getLevel(),e.getHand(),e.getHitVec())));
         MinecraftForge.EVENT_BUS.addListener((PlayerInteractEvent.RightClickItem e)->
             answer(e,FlintMod.useItem(e.getEntity(),e.getLevel(),e.getHand())));
+        // Last, so that a death or a break cancelled by another mod is not noticed.
+        MinecraftForge.EVENT_BUS.addListener(net.minecraftforge.eventbus.api.EventPriority.LOWEST,(net.minecraftforge.event.entity.living.LivingDeathEvent e)->FlintMod.died(e.getEntity(),e.getSource()));
+        MinecraftForge.EVENT_BUS.addListener(net.minecraftforge.eventbus.api.EventPriority.LOWEST,(net.minecraftforge.event.level.BlockEvent.BreakEvent e)->
+            FlintMod.broke(e.getPlayer().getWorld(),e.getPlayer(),e.getPos(),e.getState()));
+        MinecraftForge.EVENT_BUS.addListener(net.minecraftforge.eventbus.api.EventPriority.LOWEST,(net.minecraftforge.event.ServerChatEvent e)->FlintMod.chat(e.getPlayer(),e.getRawText()));
         if(FMLEnvironment.dist==Dist.CLIENT)FlintForgeClient.init(modBus);
     }
     static void answer(PlayerInteractEvent e,ActionResult result){

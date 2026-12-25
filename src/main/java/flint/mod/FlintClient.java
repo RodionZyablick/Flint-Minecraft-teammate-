@@ -25,6 +25,7 @@ public final class FlintClient {
     }
     static void registerRenderer(java.util.function.BiConsumer<net.minecraft.entity.EntityType<FlintEntity>,EntityRendererFactory<FlintEntity>> registry){
         registry.accept(FlintMod.flint(),Renderer::new);
+        FlintLines.language=()->MinecraftClient.getInstance().options.language;
         //#if SMOKE
         FlintSmoke.start();
         //#endif
@@ -86,7 +87,65 @@ public final class FlintClient {
                 ));
         }
 
+        @Override public void render(FlintEntity e,float yaw,float delta,net.minecraft.client.util.math.MatrixStack matrices,
+                                     net.minecraft.client.render.VertexConsumerProvider buffers,int light){
+            super.render(e,yaw,delta,matrices,buffers,light);
+            if(!e.says().isEmpty()&&!e.isInvisible()&&dispatcher.getSquaredDistanceToCamera(e)<256)bubble(e,matrices,buffers);
+        }
+        /** What he has just said, over his head and always facing the player. */
+        private void bubble(FlintEntity e,net.minecraft.client.util.math.MatrixStack matrices,net.minecraft.client.render.VertexConsumerProvider buffers){
+            var font=getTextRenderer();
+            var lines=font.wrapLines(net.minecraft.text.Text.literal(e.says()),150);
+            matrices.push();
+            matrices.translate(0,e.getHeight()+(e.restPose()>0?-.1:.45)+(hasLabel(e)?.3:0),0);
+            matrices.multiply(dispatcher.getRotation());
+            // The camera's rotation is stored turned around since 1.21; without this the text faces away from the player.
+            //#if MC>=1.21
+            matrices.scale(.02f,-.02f,.02f);
+            //#elseif MC<1.19.4
+            matrices.scale(-.02f,-.02f,.02f); // The game draws its own plate here, already behind the letters.
+            //#else
+            matrices.scale(-.02f,-.02f,-.02f);
+            //#endif
+            var place=matrices.peek().getPositionMatrix();
+            float y=-10f*lines.size();
+            //#if MC>=1.19.4
+            // One dark plate, then the letters a little closer to the eye, so neither hides the other.
+            int half=lines.stream().mapToInt(font::getWidth).max().orElse(0)/2+4;
+            var plate=buffers.getBuffer(net.minecraft.client.render.RenderLayer.getTextBackground());
+            for(float[] corner:new float[][]{{-half,y-3},{-half,1},{half,1},{half,y-3}})
+                plate.vertex(place,corner[0],corner[1],0).color(20,26,32,192).light(0xf000f0)
+                    //#if MC<1.21
+                    .next()
+                    //#endif
+                    ;
+            matrices.translate(0,0,.4f);
+            //#endif
+            place=matrices.peek().getPositionMatrix();
+            for(var line:lines){
+                float x=-font.getWidth(line)/2f;
+                // The backdrop first, then the letters over it, the way the game draws names.
+                //#if MC>=1.19.4
+                font.draw(line,x,y,0xfffff6e0,false,place,buffers,net.minecraft.client.font.TextRenderer.TextLayerType.NORMAL,0,0xf000f0);
+                //#else
+                font.draw(line,x,y,0xfffff6e0,false,place,buffers,false,0xc0141a20,0xf000f0);
+                //#endif
+                y+=10;
+            }
+            matrices.pop();
+        }
+        //#if MC>=1.20.5
+        @Override protected void setupTransforms(FlintEntity e,net.minecraft.client.util.math.MatrixStack matrices,float progress,float bodyYaw,float delta,float scale){
+            super.setupTransforms(e,matrices,progress,bodyYaw,delta,scale);
+        //#else
+        @Override protected void setupTransforms(FlintEntity e,net.minecraft.client.util.math.MatrixStack matrices,float progress,float bodyYaw,float delta){
+            super.setupTransforms(e,matrices,progress,bodyYaw,delta);
+        //#endif
+            if(e.restPose()>0)matrices.translate(0,-.58,0);
+        }
+
         @Override public Identifier getTexture(FlintEntity e) {
+            if(e.restPose()==2&&!FlintMind.Eye.fromId(e.eyes()).strong())return SHUT;
             if(!e.enclosureFace()&&e.weatherVisible(e.age)){
                 return switch(FlintRainFace.paint(e.rainBeat(),(int)e.rainFrame(e.age),e.getId())){
                     case OPEN -> OPEN;
@@ -185,6 +244,7 @@ public final class FlintClient {
 
         @Override public void setAngles(FlintEntity e,float limbAngle,float limbDistance,
                                         float ageInTicks,float headYaw,float headPitch) {
+            riding=e.restPose()>0;
             body.pitch=0f; // Shared renderer: clear the previous companion's lean.
             super.setAngles(e,limbAngle,limbDistance,ageInTicks,headYaw,headPitch);
             // PlayerEntityModel does not restore this additive roll on every path.
