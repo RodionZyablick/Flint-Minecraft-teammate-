@@ -1,4 +1,4 @@
-<img src="src/main/resources/flint_logo.png" width="96" align="right" alt="Белый кот в круглых очках печатает на ноутбуке" />
+<img src="src/main/resources/flint_logo.png" width="96" align="right" alt="Белый кот в тонких чёрных очках за ноутбуком, на крышке золотое дерево" />
 
 # Flint
 
@@ -14,9 +14,9 @@
 
 ## Десять эмоций в глазах
 
-<img src="docs/media/flint-eyes-a65.png" width="720" alt="Восторг, умиление, удивление, слёзы, злость, сонливость, радость, раздумье, хитрость, головокружение" />
+<img src="docs/media/flint-eyes-a65.gif" width="720" alt="Восторг, умиление, удивление, слёзы, злость, сонливость, радость, раздумье, хитрость, головокружение" />
 
-Восторг, умиление, удивление, слёзы, злость, сонливость, радость, раздумье, хитрость и головокружение. Меняются форма блика в глазах и поза.
+Восторг, умиление, удивление, слёзы, злость, сонливость, радость, раздумье, хитрость и головокружение. Форму меняет весь глаз: веки, белок и зрачок. Слёзы набираются на нижнем веке и стекают по щеке, а между эмоциями Флинт моргает.
 
 ## Флинт в игре
 
@@ -55,14 +55,14 @@
 
 | Minecraft | Fabric | Forge | NeoForge | Java |
 | --- | --- | --- | --- | --- |
-| **1.21, 1.21.1** | [JAR](./dist/flint-companion-fabric-1.21.1-0.1.0-alpha.65.jar) | [JAR](./dist/flint-companion-forge-1.21.1-0.1.0-alpha.65.jar) | [JAR](./dist/flint-companion-neoforge-1.21.1-0.1.0-alpha.65.jar) | 21 |
-| **1.20.5, 1.20.6** | [JAR](./dist/flint-companion-fabric-1.20.6-0.1.0-alpha.65.jar) | [JAR](./dist/flint-companion-forge-1.20.6-0.1.0-alpha.65.jar) (только 1.20.6) | [JAR](./dist/flint-companion-neoforge-1.20.6-0.1.0-alpha.65.jar) | 21 |
-| **1.20.3, 1.20.4** | [JAR](./dist/flint-companion-fabric-1.20.4-0.1.0-alpha.65.jar) | [JAR](./dist/flint-companion-forge-1.20.4-0.1.0-alpha.65.jar) | [JAR](./dist/flint-companion-neoforge-1.20.4-0.1.0-alpha.65.jar) | 17 |
-| **1.20.2** | [JAR](./dist/flint-companion-fabric-1.20.2-0.1.0-alpha.65.jar) | [JAR](./dist/flint-companion-forge-1.20.2-0.1.0-alpha.65.jar) | [JAR](./dist/flint-companion-neoforge-1.20.2-0.1.0-alpha.65.jar) | 17 |
-| **1.20, 1.20.1** | [JAR](./dist/flint-companion-fabric-1.20.1-0.1.0-alpha.65.jar) | [JAR](./dist/flint-companion-forge-1.20.1-0.1.0-alpha.65.jar) | — | 17 |
-| **1.19.4** | [JAR](./dist/flint-companion-fabric-1.19.4-0.1.0-alpha.65.jar) | [JAR](./dist/flint-companion-forge-1.19.4-0.1.0-alpha.65.jar) | — | 17 |
-| **1.19.3** | [JAR](./dist/flint-companion-fabric-1.19.3-0.1.0-alpha.65.jar) | [JAR](./dist/flint-companion-forge-1.19.3-0.1.0-alpha.65.jar) | — | 17 |
-| **1.19.2** | [JAR](./dist/flint-companion-fabric-1.19.2-0.1.0-alpha.65.jar) | [JAR](./dist/flint-companion-forge-1.19.2-0.1.0-alpha.65.jar) | — | 17 |
+| **1.21, 1.21.1** | [JAR](./dist/flint-companion-fabric-1.21.1-0.1.0-alpha.65.1.jar) | [JAR](./dist/flint-companion-forge-1.21.1-0.1.0-alpha.65.1.jar) | [JAR](./dist/flint-companion-neoforge-1.21.1-0.1.0-alpha.65.1.jar) | 21 |
+| **1.20.5, 1.20.6** | [JAR](./dist/flint-companion-fabric-1.20.6-0.1.0-alpha.65.1.jar) | [JAR](./dist/flint-companion-forge-1.20.6-0.1.0-alpha.65.1.jar) (только 1.20.6) | [JAR](./dist/flint-companion-neoforge-1.20.6-0.1.0-alpha.65.1.jar) | 21 |
+| **1.20.3, 1.20.4** | [JAR](./dist/flint-companion-fabric-1.20.4-0.1.0-alpha.65.1.jar) | [JAR](./dist/flint-companion-forge-1.20.4-0.1.0-alpha.65.1.jar) | [JAR](./dist/flint-companion-neoforge-1.20.4-0.1.0-alpha.65.1.jar) | 17 |
+| **1.20.2** | [JAR](./dist/flint-companion-fabric-1.20.2-0.1.0-alpha.65.1.jar) | [JAR](./dist/flint-companion-forge-1.20.2-0.1.0-alpha.65.1.jar) | [JAR](./dist/flint-companion-neoforge-1.20.2-0.1.0-alpha.65.1.jar) | 17 |
+| **1.20, 1.20.1** | [JAR](./dist/flint-companion-fabric-1.20.1-0.1.0-alpha.65.1.jar) | [JAR](./dist/flint-companion-forge-1.20.1-0.1.0-alpha.65.1.jar) | — | 17 |
+| **1.19.4** | [JAR](./dist/flint-companion-fabric-1.19.4-0.1.0-alpha.65.1.jar) | [JAR](./dist/flint-companion-forge-1.19.4-0.1.0-alpha.65.1.jar) | — | 17 |
+| **1.19.3** | [JAR](./dist/flint-companion-fabric-1.19.3-0.1.0-alpha.65.1.jar) | [JAR](./dist/flint-companion-forge-1.19.3-0.1.0-alpha.65.1.jar) | — | 17 |
+| **1.19.2** | [JAR](./dist/flint-companion-fabric-1.19.2-0.1.0-alpha.65.1.jar) | [JAR](./dist/flint-companion-forge-1.19.2-0.1.0-alpha.65.1.jar) | — | 17 |
 
 Forge для 1.20.5 не выходил.
 

@@ -123,6 +123,6 @@ final class FlintActionScreen extends Screen {
         Text footer=active<0?t("rad_hint"):t(switch(options[active].label){case "rad_take" -> "take_chest";case "rad_put" -> "deposit";default -> options[active].label;});
         c.centered(footer,cx,cy+rad+8,0xffe9f2ef);
         // The author's mark, only where it cannot touch the wheel.
-        if(cx-rad>44)c.texture(MARK,width-38,height-38,32,32,0,0,64,64,64,64);
+        if(cx-rad>44)c.texture(MARK,width-38,height-38,32,32,0,0,32,32,32,32);
     }
 }

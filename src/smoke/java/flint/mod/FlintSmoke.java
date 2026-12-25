@@ -68,8 +68,8 @@ final class FlintSmoke {
         say("ok "+what);
     }
     static void sleep(long ms){try{Thread.sleep(ms);}catch(InterruptedException e){throw new RuntimeException(e);}}
-    static void shot(String name){
-        sleep(400);
+    static void shot(String name){sleep(400);snap(name);}
+    private static void snap(String name){
         client(()->{
             try(var image=net.minecraft.client.util.ScreenshotRecorder.takeScreenshot(MC.getFramebuffer())){
                 image.writeTo(new java.io.File(MC.runDirectory,"smoke-"+name+".png"));
@@ -222,6 +222,7 @@ final class FlintSmoke {
             return f.canSee(p)&&Math.abs(net.minecraft.util.math.MathHelper.wrapDegrees((float)Math.toDegrees(Math.atan2(-d.x,d.z))-f.bodyYaw))<30;
         }));
         shot("face-"+name);
+        for(int i=1;i<=6&&"film".equals(System.getenv("FLINT_FILM"));i++){sleep(60);snap("film-"+name+"-"+i);}
         check(name+" keeps looking at the owner",client(()->{
             var f=actor();var d=MC.player.getPos().subtract(f.getPos());
             return Math.abs(net.minecraft.util.math.MathHelper.wrapDegrees((float)Math.toDegrees(Math.atan2(-d.x,d.z))-f.headYaw))<30;
@@ -292,8 +293,10 @@ final class FlintSmoke {
         sleep(900);
         client(()->{MC.options.forwardKey.setPressed(false);MC.options.sprintKey.setPressed(false);MC.player.setYaw(0);return null;});
         shot("run");
+        await("he comes back within reach",15,()->FlintActionScreen.valid(actor(),MC)&&actor().squaredDistanceTo(MC.player)<9);
         client(()->{MC.setScreen(new FlintActionScreen(actor()));return null;});
         shot("mark");
+        check("the wheel stays open",client(()->MC.currentScreen instanceof FlintActionScreen));
     }
     private static final java.util.Set<BlockPos> USED=new java.util.HashSet<>();
     /** An empty level cell next to both of them, never the same twice: one place gives experience only once. */

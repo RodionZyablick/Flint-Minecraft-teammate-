@@ -54,10 +54,12 @@ public final class FlintClient {
         private static final Identifier DELIGHT=tex("flint_delight");
         private static final Identifier SQUINT=tex("flint_joy_1");
         private static final Identifier[] TENDER=variants("tender"), FRUSTRATED=variants("sad");
+        /** Each strong feeling starts with a blink of this many frames, then loops; see tools/anime_eyes.py. */
+        private static final int CLOSING=2;
         private static final Identifier[][] STRONG=new Identifier[FlintMind.Eye.values().length][];
         static {
             for(var eye:FlintMind.Eye.values())if(eye.strong()){
-                int frames=switch(eye){case STAR,HEART,CRY,SLEEPY -> 2;default -> 1;};
+                int frames=CLOSING+switch(eye){case SLEEPY,THINK,SMUG,CRY -> 8;case ANGRY -> 4;default -> 6;};
                 STRONG[eye.id]=new Identifier[frames];
                 for(int i=0;i<frames;i++)STRONG[eye.id][i]=tex("flint_"+eye.name().toLowerCase(java.util.Locale.ROOT)+"_f"+i);
             }
@@ -97,7 +99,10 @@ public final class FlintClient {
             }
             if(!e.enclosureFace()&&STRONG[FlintMind.Eye.fromId(e.eyes()).id]!=null){
                 var frames=STRONG[e.eyes()];
-                return frames[(int)(e.eyesPhase(e.age)/(e.eyes()==FlintMind.Eye.SLEEPY.id?14:6))%frames.length];
+                int since=(int)e.eyesPhase(e.age);
+                if(since<CLOSING*2)return frames[since/2];
+                int hold=switch(FlintMind.Eye.fromId(e.eyes())){case SLEEPY -> 7;case THINK,SMUG -> 6;case ANGRY,SURPRISE -> 2;default -> 3;};
+                return frames[CLOSING+(since-CLOSING*2)/hold%(frames.length-CLOSING)];
             }
             int phase=Math.floorMod(e.age+e.getId(),73+Math.floorMod(e.getId(),31));
             // Keep the approved neutral blinking sequence and fully closed eye sheet.
