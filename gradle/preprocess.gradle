@@ -1,0 +1,42 @@
+/*
+ * Minimal source preprocessor. Directives take a whole line and may nest:
+ *   //#if MC>=1.20.5 && FABRIC      //#elseif MC>=1.20.2      //#else      //#endif
+ * Lines in inactive branches are blanked, so compiler errors keep their original line numbers.
+ */
+def versionKey = { String v -> def p = v.split(/\./)*.toInteger(); p[0] * 10000 + p[1] * 100 + (p.size() > 2 ? p[2] : 0) }
+
+// Plain renames between Yarn versions, applied when targeting anything older than the given version.
+def renames = [
+    ['1.19.3', /\bnet\.minecraft\.registry\.tag\./, 'net.minecraft.tag.'],
+    ['1.19.3', /\bnet\.minecraft\.registry\.Registries\b/, 'net.minecraft.util.registry.Registry'],
+    ['1.19.3', /\bRegistries\.(?=[A-Z])/, 'Registry.'],
+    ['1.19.3', /\bquickMove\b/, 'transferSlot'],
+    ['1.19.4', /\bBlockPos\.ofFloored\(/, 'new BlockPos('],
+]
+
+ext.preprocess = { String text, String mc, String loader, boolean smoke, String name ->
+    def atom = { String a ->
+        a = a.trim()
+        def m = a =~ /^MC\s*(>=|<=|<|>|==)\s*([\d.]+)$/
+        if (m.matches()) {
+            int l = versionKey(mc), r = versionKey(m.group(2))
+            switch (m.group(1)) { case '>=': return l >= r; case '<=': return l <= r; case '<': return l < r; case '>': return l > r; default: return l == r }
+        }
+        if (a in ['FABRIC', 'FORGE', 'NEOFORGE']) return a.toLowerCase() == loader
+        if (a == 'SMOKE') return smoke
+        throw new GradleException("$name: bad condition '$a'")
+    }
+    def test = { String c -> c.split(/\|\|/).any { it.split('&&').every(atom) } }
+    def stack = []   // each: [taken, active]
+    def out = text.readLines().withIndex().collect { line, i ->
+        def d = line.trim()
+        if (d.startsWith('//#if ')) { def r = test(d.substring(6)); stack << [r, r]; return '' }
+        if (d.startsWith('//#') && !stack) throw new GradleException("$name:${i + 1}: unmatched $d")
+        if (d.startsWith('//#elseif ')) { def s = stack[-1]; def r = !s[0] && test(d.substring(10)); s[1] = r; s[0] |= r; return '' }
+        if (d == '//#else') { def s = stack[-1]; s[1] = !s[0]; s[0] = true; return '' }
+        if (d == '//#endif') { stack.removeLast(); return '' }
+        return stack.every { it[1] } ? line : ''
+    }
+    if (stack) throw new GradleException("$name: missing //#endif")
+    renames.inject(out.join('\n') + '\n') { s, r -> versionKey(mc) < versionKey(r[0]) ? s.replaceAll(r[1], r[2]) : s }
+}

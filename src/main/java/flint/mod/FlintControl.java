@@ -1,30 +1,23 @@
 package flint.mod;
 
-import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.minecraft.network.RegistryByteBuf;
-import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.network.codec.PacketCodecs;
-import net.minecraft.network.packet.CustomPayload;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.world.World;
 
+/**
+ * Orders from the action wheel. Flint only works for the host of a single-player world, so an order goes straight
+ * to the integrated server's thread instead of through a network channel; the server side validates everything again.
+ */
 final class FlintControl {
-    enum Action { FOLLOW, WAIT, BUILD, STOP, SCOUT, QUIET, TALK, BUILDER, FARMER, HOME, MARK_HOME, DEPOSIT, PICK_RESOURCE, TORCH, TAKE_CHEST, CRAFT_STICKS, CRAFT_PICK, CRAFT_TORCH }
-    private static final Action[] ACTIONS=Action.values();
-    record Command(int entity,int action) implements CustomPayload {
-        static final Id<Command> ID=new Id<>(FlintMod.id("command"));
-        static final PacketCodec<RegistryByteBuf,Command> CODEC=PacketCodec.tuple(
-            PacketCodecs.VAR_INT,Command::entity,PacketCodecs.VAR_INT,Command::action,Command::new);
-        @Override public Id<Command> getId(){return ID;}
-    }
-    static void init(){
-        PayloadTypeRegistry.playC2S().register(Command.ID,Command.CODEC);
-        ServerPlayNetworking.registerGlobalReceiver(Command.ID,(payload,ctx)->{
-            if(payload.action()<0||payload.action()>=ACTIONS.length)return;
-            var p=ctx.player();
-            if(!(p.currentScreenHandler==p.playerScreenHandler))return;
-            var w=p.getServerWorld();
-            if(w.getEntityById(payload.entity()) instanceof FlintEntity f)
-                f.act(w,p,ACTIONS[payload.action()]);
+    // Append only: these names are used by the client screens.
+    enum Action { FOLLOW, WAIT, BUILD, STOP, SCOUT, QUIET, TALK, BUILDER, FARMER, HOME, MARK_HOME, DEPOSIT, PICK_RESOURCE, TORCH, TAKE_CHEST, CRAFT_STICKS, CRAFT_PICK, CRAFT_TORCH, MINER }
+    private FlintControl(){}
+
+    static void submit(MinecraftServer server,java.util.UUID player,int entity,Action action){
+        server.execute(()->{
+            var p=server.getPlayerManager().getPlayer(player);
+            if(p==null||p.currentScreenHandler!=p.playerScreenHandler)return;
+            if(((World)p.getWorld()) instanceof ServerWorld w&&w.getEntityById(entity) instanceof FlintEntity f)f.act(w,p,action);
         });
     }
 }

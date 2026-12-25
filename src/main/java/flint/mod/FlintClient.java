@@ -1,16 +1,21 @@
 package flint.mod;
 
-import net.fabricmc.api.ClientModInitializer;
-import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
 import net.minecraft.client.model.ModelPart;
 import net.minecraft.client.render.entity.EntityRendererFactory;
 import net.minecraft.client.render.entity.MobEntityRenderer;
 import net.minecraft.client.render.entity.feature.HeldItemFeatureRenderer;
 import net.minecraft.client.render.entity.model.EntityModelLayers;
 import net.minecraft.client.render.entity.model.PlayerEntityModel;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.util.ActionResult;
+import net.minecraft.util.Hand;
 import net.minecraft.util.Identifier;
+import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.world.World;
 
-public final class FlintClient implements ClientModInitializer {
+public final class FlintClient {
     private static java.lang.ref.WeakReference<net.minecraft.world.World> resourceWorld=new java.lang.ref.WeakReference<>(null);
     private static long resourceUntil;
     static void selectResourceFor(FlintControl.Action action,net.minecraft.world.World world){
@@ -18,27 +23,29 @@ public final class FlintClient implements ClientModInitializer {
             resourceWorld=new java.lang.ref.WeakReference<>(world);resourceUntil=world.getTime()+300;
         }else{resourceWorld.clear();resourceUntil=0;}
     }
-    @Override public void onInitializeClient(){
-        EntityRendererRegistry.register(FlintMod.FLINT,Renderer::new);
-        net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register((player,world,hand,hit)->{
-            if(world.isClient&&resourceWorld.get()==world&&world.getTime()<resourceUntil
-                &&hand==net.minecraft.util.Hand.MAIN_HAND
-                &&!player.isSpectator()&&!player.isCreative()
-                &&FlintGather.resource(world.getBlockState(hit.getBlockPos()))){
-                resourceWorld.clear();resourceUntil=0;
-                return net.minecraft.util.ActionResult.SUCCESS;
-            }
-            return net.minecraft.util.ActionResult.PASS;
-        });
-        net.fabricmc.fabric.api.event.player.UseEntityCallback.EVENT.register((player,world,hand,target,hit)->{
-            if(!world.isClient||hand!=net.minecraft.util.Hand.MAIN_HAND||player.isSpectator()||!player.isSneaking()
-                ||!(target instanceof FlintEntity flint)||!flint.isAlive()||!flint.isOwner(player))return net.minecraft.util.ActionResult.PASS;
-            var mc=net.minecraft.client.MinecraftClient.getInstance();
-            if(player!=mc.player||mc.getServer()==null||mc.getNetworkHandler()==null
-                ||mc.getNetworkHandler().getPlayerList().size()!=1)return net.minecraft.util.ActionResult.PASS;
-            mc.setScreen(new FlintActionScreen(flint));
-            return net.minecraft.util.ActionResult.CONSUME;
-        });
+    static void registerRenderer(java.util.function.BiConsumer<net.minecraft.entity.EntityType<FlintEntity>,EntityRendererFactory<FlintEntity>> registry){
+        registry.accept(FlintMod.flint(),Renderer::new);
+        //#if SMOKE
+        FlintSmoke.start();
+        //#endif
+    }
+    /** Predict an accepted resource click, so the block below is not also used or placed against. */
+    static ActionResult useBlock(PlayerEntity player,World world,Hand hand,BlockHitResult hit){
+        if(world.isClient&&resourceWorld.get()==world&&world.getTime()<resourceUntil&&hand==Hand.MAIN_HAND
+            &&!player.isSpectator()&&!player.isCreative()&&FlintGather.resource(world.getBlockState(hit.getBlockPos()))){
+            resourceWorld.clear();resourceUntil=0;
+            return ActionResult.SUCCESS;
+        }
+        return ActionResult.PASS;
+    }
+    static ActionResult useEntity(PlayerEntity player,World world,Hand hand,Entity target){
+        if(!world.isClient||hand!=Hand.MAIN_HAND||player.isSpectator()||!player.isSneaking()
+            ||!(target instanceof FlintEntity flint)||!flint.isAlive()||!flint.isOwner(player))return ActionResult.PASS;
+        var mc=MinecraftClient.getInstance();
+        if(player!=mc.player||mc.getServer()==null||mc.getNetworkHandler()==null
+            ||mc.getNetworkHandler().getPlayerList().size()!=1)return ActionResult.PASS;
+        mc.setScreen(new FlintActionScreen(flint));
+        return ActionResult.CONSUME;
     }
 
     private static final class Renderer extends MobEntityRenderer<FlintEntity,PlayerEntityModel<FlintEntity>> {
@@ -62,8 +69,11 @@ public final class FlintClient implements ClientModInitializer {
             addFeature(new HeldItemFeatureRenderer<>(this,c.getHeldItemRenderer()));
             addFeature(new net.minecraft.client.render.entity.feature.ArmorFeatureRenderer<>(this,
                 new net.minecraft.client.render.entity.model.BipedEntityModel<FlintEntity>(c.getPart(EntityModelLayers.PLAYER_SLIM_INNER_ARMOR)),
-                new net.minecraft.client.render.entity.model.BipedEntityModel<FlintEntity>(c.getPart(EntityModelLayers.PLAYER_SLIM_OUTER_ARMOR)),
-                c.getModelManager()));
+                new net.minecraft.client.render.entity.model.BipedEntityModel<FlintEntity>(c.getPart(EntityModelLayers.PLAYER_SLIM_OUTER_ARMOR))
+                //#if MC>=1.19.4
+                ,c.getModelManager()
+                //#endif
+                ));
         }
 
         @Override public Identifier getTexture(FlintEntity e) {

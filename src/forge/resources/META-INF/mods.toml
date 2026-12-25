@@ -1,0 +1,23 @@
+modLoader="javafml"
+loaderVersion="[43,)"
+license="All Rights Reserved"
+
+[[mods]]
+modId="flint"
+version="${version}"
+displayName="Flint"
+description="A small companion for a single-player world."
+
+[[dependencies.flint]]
+modId="forge"
+mandatory=true
+versionRange="[43,)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.flint]]
+modId="minecraft"
+mandatory=true
+versionRange="[${from},${before})"
+ordering="NONE"
+side="BOTH"

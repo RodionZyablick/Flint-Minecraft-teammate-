@@ -62,10 +62,10 @@ final class FlintFetch {
 
     private record Pick(ItemEntity item,Vec3d hit){}
     private boolean stable(ServerWorld w,PlayerEntity p) {
-        if(target==null||!target.isAlive()||target.getWorld()!=w||target.getOwner()!=p
+        if(target==null||!target.isAlive()||target.getWorld()!=w||!Compat.droppedBy(target,p)
             ||target.getPos().squaredDistanceTo(firstPosition)>2.25||flint.squaredDistanceTo(target)>100)return false;
         var stack=target.getStack();
-        return ItemStack.areItemsAndComponentsEqual(stack,expected)&&stack.getCount()==expected.getCount();
+        return Compat.sameStack(stack,expected)&&stack.getCount()==expected.getCount();
     }
     private boolean sees(ServerWorld w,ItemEntity item){
         return w.raycast(new RaycastContext(flint.getEyePos(),item.getPos().add(0,.12,0),
@@ -86,7 +86,7 @@ final class FlintFetch {
     private void start(ServerWorld w,PlayerEntity p,ItemEntity i){
         if(active()||flint.deposit().active()||flint.scouting()||flint.gather().active()||flint.construction().active()||
             flint.midHop()||flint.isGuidingHome()){flint.homeLine(p,"flint.fetch.busy");return;}
-        if(i.getOwner()!=p){flint.homeLine(p,"flint.fetch.not_yours");return;}
+        if(!Compat.droppedBy(i,p)){flint.homeLine(p,"flint.fetch.not_yours");return;}
         if(!i.isOnGround()||flint.squaredDistanceTo(i)>100||!sees(w,i)||!flint.isOnGround()){
             flint.homeLine(p,"flint.fetch.no_path");return;
         }

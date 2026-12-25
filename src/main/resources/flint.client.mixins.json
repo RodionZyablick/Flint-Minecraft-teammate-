@@ -2,7 +2,8 @@
   "required": true,
   "minVersion": "0.8",
   "package": "flint.mod.mixin",
-  "compatibilityLevel": "JAVA_21",
+  "compatibilityLevel": "JAVA_${bytecode}",
+  "refmap": "flint.refmap.json",
   "client": ["ChestLidMixin"],
   "injectors": {"defaultRequire": 1}
 }

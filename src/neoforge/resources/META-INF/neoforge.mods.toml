@@ -1,0 +1,19 @@
+modLoader="javafml"
+loaderVersion="[1,)"
+license="All Rights Reserved"
+
+[[mixins]]
+config="flint.client.mixins.json"
+
+[[mods]]
+modId="flint"
+version="${version}"
+displayName="Flint"
+description="A small companion for a single-player world."
+
+[[dependencies.flint]]
+modId="minecraft"
+${required}
+versionRange="[${from},${before})"
+ordering="NONE"
+side="BOTH"

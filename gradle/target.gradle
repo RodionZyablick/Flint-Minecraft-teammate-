@@ -1,0 +1,119 @@
+// Shared build script of every "<minecraft>-<loader>" subproject.
+def (mc, loader) = project.name.split('-')
+def target = new groovy.json.JsonSlurper().parse(rootProject.file('gradle/targets.json')).find { it.minecraft == mc }
+ext.set('loom.platform', loader)
+// NeoForge, and Forge since 1.20.6, run on Mojang names: Loom rewrites mixin targets itself and no refmap is needed.
+// Forge 1.20.6 ships a Mixin version that predates Java 21 class files.
+def bytecode = loader == 'forge' && mc == '1.20.6' ? 17 : target.java
+def refmap = loader == 'fabric' || loader == 'forge' && target.java < 21
+apply plugin: 'dev.architectury.loom'
+apply from: rootProject.file('gradle/preprocess.gradle')
+
+group = 'flint'
+version = mod_version
+base.archivesName = "flint-companion-$loader-$mc"
+
+// Loom resolves LWJGL only through Maven Central, which can lack versions Minecraft uses. Mojang hosts all of them.
+repositories.withType(MavenArtifactRepository).configureEach {
+    if (it.name == 'MavenCentralLWJGL') {
+        it.url = 'https://libraries.minecraft.net/'
+        it.metadataSources { artifact() }
+    }
+    if (it.url.host == 'repo.maven.apache.org') it.content { excludeGroupByRegex 'net\\.neoforged.*' }
+}
+repositories {
+    maven { url = 'https://maven.minecraftforge.net/' }
+    maven { url = 'https://maven.neoforged.net/releases/' }
+}
+
+loom {
+    silentMojangMappingsLicense()
+    mixin {
+        useLegacyMixinAp = refmap
+        if (refmap) defaultRefmapName = 'flint.refmap.json'
+    }
+    // A run started by the smoke test: small window, its own directory, no sound.
+    runs.client {
+        runDir = "run"
+        programArgs '--width', '854', '--height', '480'
+    }
+    if (loader == 'forge') forge { mixinConfig 'flint.client.mixins.json' }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:$mc"
+    mappings loom.layered {
+        mappings("net.fabricmc:yarn:${target.yarn}:v2")
+        if (loader == 'neoforge' && target.yarnPatch) mappings("dev.architectury:yarn-mappings-patch-neoforge:${target.yarnPatch}")
+    }
+    if (loader == 'fabric') {
+        modImplementation "net.fabricmc:fabric-loader:$fabric_loader"
+        modImplementation "net.fabricmc.fabric-api:fabric-api:${target.fabric}"
+    } else if (loader == 'forge') {
+        forge "net.minecraftforge:forge:${target.forge}"
+    } else {
+        neoForge "net.neoforged:neoforge:${target.neoforge}"
+    }
+}
+
+def smoke = providers.gradleProperty('smoke').isPresent()
+def roots = ['src/main/java', "src/$loader/java"] + (smoke ? ['src/smoke/java'] : [])
+def generated = layout.buildDirectory.dir('generated/flint')
+def generate = tasks.register('preprocessSources') {
+    inputs.files(roots.collect { rootProject.fileTree(it) }).withPropertyName('sources')
+    inputs.files(rootProject.file('gradle/preprocess.gradle'))
+    inputs.property('smoke', smoke)
+    outputs.dir(generated)
+    doLast {
+        def out = generated.get().asFile
+        project.delete(out)
+        roots.each { r ->
+            def base = rootProject.file(r)
+            rootProject.fileTree(r) { include '**/*.java' }.each { f ->
+                def rel = base.toPath().relativize(f.toPath()).toString()
+                def dest = new File(out, rel)
+                dest.parentFile.mkdirs()
+                dest.setText(preprocess(f.getText('UTF-8'), mc, loader, smoke, "$r/$rel"), 'UTF-8')
+            }
+        }
+    }
+}
+sourceSets.main.java.srcDirs = [generate]
+sourceSets.main.resources.srcDirs = [rootProject.file('src/main/resources'), rootProject.file("src/$loader/resources")]
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(target.java)
+}
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = bytecode
+    options.compilerArgs << '-Xmaxerrs' << '1000'
+}
+
+def props = [
+    version     : mod_version,
+    java        : target.java,
+    bytecode    : bytecode,
+    from        : target.from,
+    before      : target.before,
+    // NeoForge before 20.4 predates the dependency "type" field; 20.4 accepts both.
+    required    : mc in ['1.20.2', '1.20.4'] ? 'mandatory=true\ntype="required"' : 'type="required"',
+    fabricLoader: fabric_loader
+]
+processResources {
+    inputs.properties(props)
+    inputs.property('refmap', refmap)
+    filesMatching(['fabric.mod.json', 'META-INF/*.toml', 'flint.client.mixins.json']) { expand(props) }
+    if (!refmap) filesMatching('flint.client.mixins.json') { filter { it.contains('"refmap"') ? null : it } }
+    // NeoForge renamed its descriptor in 1.20.5.
+    if (loader == 'neoforge' && target.java < 21) rename 'neoforge.mods.toml', 'mods.toml'
+}
+
+tasks.named('remapJar') {
+    destinationDirectory = rootProject.layout.buildDirectory.dir(smoke ? 'smoke-libs' : 'libs')
+}
+tasks.named('jar') { from(rootProject.files('LICENSE')) }
+// Run on the Java version players of this Minecraft version have, not on Gradle's own.
+tasks.withType(JavaExec).configureEach {
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+}

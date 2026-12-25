@@ -150,7 +150,7 @@ final class FlintWalk {
             &&!owner.getMainHandStack().isOf(Items.CHEST)){
             nextBuildingCheck=ticks+6;
             if(owner.raycast(4.5,1,false) instanceof BlockHitResult hit&&hit.getType()==HitResult.Type.BLOCK
-                &&owner.canInteractWithBlockAt(hit.getBlockPos(),0)){
+                &&Compat.reaches(owner,hit.getBlockPos())){
                 var intended=hit.getBlockPos().offset(hit.getSide());
                 if(world.getBlockState(intended).isAir()&&flint.getBoundingBox().intersects(new Box(intended))){
                     place=intended;

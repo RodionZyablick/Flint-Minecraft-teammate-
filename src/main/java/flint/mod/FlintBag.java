@@ -7,9 +7,6 @@ import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.nbt.NbtCompound;
-import net.minecraft.recipe.RecipeType;
-import net.minecraft.recipe.input.CraftingRecipeInput;
-import net.minecraft.registry.RegistryWrapper;
 import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.text.Text;
@@ -31,27 +28,27 @@ final class FlintBag implements net.minecraft.inventory.Inventory {
     @Override public boolean canPlayerUse(PlayerEntity player){return flint.commandAccess(player);}
 
 
-    void write(NbtCompound nbt,RegistryWrapper.WrapperLookup registries){
+    void write(NbtCompound nbt){
         NbtCompound inner=new NbtCompound();
-        Inventories.writeNbt(inner,slots,registries);
+        Compat.writeStacks(inner,slots,flint.getWorld());
         nbt.put("FlintBag",inner);
     }
-    void read(NbtCompound nbt,RegistryWrapper.WrapperLookup registries){
+    void read(NbtCompound nbt){
         slots.clear();
-        Inventories.readNbt(nbt.getCompound("FlintBag"),slots,registries);
+        Compat.readStacks(nbt.getCompound("FlintBag"),slots,flint.getWorld());
     }
-    static boolean plain(ItemStack s){return !s.isEmpty()&&ItemStack.areItemsAndComponentsEqual(s,new ItemStack(s.getItem()));}
+    static boolean plain(ItemStack s){return !s.isEmpty()&&Compat.sameStack(s,new ItemStack(s.getItem()));}
     @Override public int count(Item i){int amount=0;for(var s:slots)if(s.isOf(i)&&plain(s))amount+=s.getCount();return amount;}
     Item plank(ServerWorld w,int minimum){
         for(var s:slots)if(plain(s)&&s.getItem() instanceof BlockItem b&&b.getBlock().getDefaultState().isIn(BlockTags.PLANKS)
-             &&s.isItemEnabled(w.getEnabledFeatures())&&count(b)>=minimum)return b;
+             &&Compat.enabled(s,w)&&count(b)>=minimum)return b;
         return null;
     }
     private int capacity(ItemStack stack){
         int count=0;
         for(var slot:slots){
             if(slot.isEmpty())count+=stack.getMaxCount();
-            else if(ItemStack.areItemsAndComponentsEqual(slot,stack))count+=Math.max(0,slot.getMaxCount()-slot.getCount());
+            else if(Compat.sameStack(slot,stack))count+=Math.max(0,slot.getMaxCount()-slot.getCount());
         }
         return count;
     }
@@ -60,14 +57,14 @@ final class FlintBag implements net.minecraft.inventory.Inventory {
         int rest=in.getCount();
         for(var slot:slots){
             if(rest<=0)break;
-            if(!slot.isEmpty()&&ItemStack.areItemsAndComponentsEqual(slot,in)){
+            if(!slot.isEmpty()&&Compat.sameStack(slot,in)){
                 int n=Math.min(rest,Math.max(0,slot.getMaxCount()-slot.getCount()));
                 slot.increment(n);rest-=n;
             }
         }
         for(int i=0;i<slots.size()&&rest>0;i++)if(slots.get(i).isEmpty()){
             int n=Math.min(rest,in.getMaxCount());
-            slots.set(i,in.copyWithCount(n));rest-=n;
+            slots.set(i,Compat.copyWithCount(in,n));rest-=n;
         }
         return in.getCount()-rest;
     }
@@ -77,14 +74,11 @@ final class FlintBag implements net.minecraft.inventory.Inventory {
         for(var log:slots){
             if(selectedLog!=null&&!log.isOf(selectedLog))continue;
             if(!plain(log)||!(log.getItem() instanceof BlockItem block)||!block.getBlock().getDefaultState().isIn(BlockTags.LOGS))continue;
-            var input=CraftingRecipeInput.create(1,1,List.of(log.copyWithCount(1)));
-            var match=w.getRecipeManager().getFirstMatch(RecipeType.CRAFTING,input,w);
-            if(match.isEmpty())continue;
-            var recipe=match.get().value();
-            if(recipe.getRemainder(input).stream().anyMatch(s->!s.isEmpty()))continue;
-            ItemStack result=recipe.craft(input,w.getRegistryManager());
+            var match=Compat.craft(w,1,1,List.of(Compat.copyWithCount(log,1)));
+            if(match==null)continue;
+            ItemStack result=match.result();
             if(!plain(result)||!(result.getItem() instanceof BlockItem b)||!b.getBlock().getDefaultState().isIn(BlockTags.PLANKS)
-                ||!result.isItemEnabled(w.getEnabledFeatures())||result.getCount()>result.getMaxCount())continue;
+                ||!Compat.enabled(result,w)||result.getCount()>result.getMaxCount())continue;
             int room=capacity(result)+(log.getCount()==1?result.getMaxCount():0);
             if(room<result.getCount())continue;
             log.decrement(1);
@@ -162,14 +156,11 @@ final class FlintBag implements net.minecraft.inventory.Inventory {
             if(!spend(item))return false;
             ingredients.add(new ItemStack(item));
         }
-        var input=CraftingRecipeInput.create(width,height,ingredients);
-        var match=w.getRecipeManager().getFirstMatch(RecipeType.CRAFTING,input,w);
-        if(match.isEmpty()||!match.get().id().equals(net.minecraft.util.Identifier.ofVanilla(id)))return false;
-        var recipe=match.get().value();
-        if(recipe.getRemainder(input).stream().anyMatch(s->!s.isEmpty()))return false;
-        var result=recipe.craft(input,w.getRegistryManager());
+        var match=Compat.craft(w,width,height,ingredients);
+        if(match==null||!match.id().equals(Compat.id("minecraft",id)))return false;
+        var result=match.result();
         if(!result.isOf(resultItem)||result.getCount()!=count||!plain(result)
-            ||!result.isItemEnabled(w.getEnabledFeatures())||!canStoreWhole(result))return false;
+            ||!Compat.enabled(result,w)||!canStoreWhole(result))return false;
         return store(result)==count;
     }
     void show(PlayerEntity player){
@@ -188,16 +179,16 @@ final class FlintBag implements net.minecraft.inventory.Inventory {
         int moved=0,left=0;
         // Main inventory only (hotbar + backpack); the offhand sample is not modified.
         for(var stack:slots){
-            if(stack.isEmpty()||!ItemStack.areItemsAndComponentsEqual(stack,sample))continue;
+            if(stack.isEmpty()||!Compat.sameStack(stack,sample))continue;
             for(int pass=0;pass<2&&!stack.isEmpty();pass++){
                 for(int i=0;i<36&&!stack.isEmpty();i++){
                     var dst=inv.getStack(i);
-                    if(pass==0&&!dst.isEmpty()&&ItemStack.areItemsAndComponentsEqual(dst,stack)){
+                    if(pass==0&&!dst.isEmpty()&&Compat.sameStack(dst,stack)){
                         int n=Math.min(stack.getCount(),Math.min(dst.getMaxCount(),inv.getMaxCountPerStack())-dst.getCount());
                         if(n>0){dst.increment(n);stack.decrement(n);moved+=n;}
                     }else if(pass==1&&dst.isEmpty()){
                         int n=Math.min(stack.getCount(),Math.min(stack.getMaxCount(),inv.getMaxCountPerStack()));
-                        if(n>0){inv.setStack(i,stack.copyWithCount(n));stack.decrement(n);moved+=n;}
+                        if(n>0){inv.setStack(i,Compat.copyWithCount(stack,n));stack.decrement(n);moved+=n;}
                     }
                 }
             }

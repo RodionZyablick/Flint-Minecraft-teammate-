@@ -9,9 +9,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(ChestBlockEntity.class)
 abstract class ChestLidMixin {
-    // Exact Fabric intermediary descriptor for LidOpenable#getAnimationProgress(float).
-    // This lightweight build doesn't run a Mixin annotation processor/refmap generator.
-    @Inject(method="method_11274(F)F",at=@At("RETURN"),cancellable=true,remap=false,require=1)
+    @Inject(method="getAnimationProgress(F)F",at=@At("RETURN"),cancellable=true)
     private void flint$visibleLid(float tickDelta,CallbackInfoReturnable<Float> result){
         float vanilla=result.getReturnValueF();
         float composed=FlintChestLid.compose((ChestBlockEntity)(Object)this,tickDelta,vanilla);

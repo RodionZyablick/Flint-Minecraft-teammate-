@@ -1,10 +1,8 @@
 package flint.mod;
 
 import java.util.UUID;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.nbt.NbtCompound;
-import net.minecraft.registry.RegistryWrapper;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.hit.HitResult;
@@ -19,14 +17,22 @@ import net.minecraft.world.RaycastContext;
 /** One managed ally in a newly created single-player Survival world. */
 final class FlintArrival extends PersistentState {
     private static final int NEW_WORLD_WINDOW=400, RETURN_DELAY=120;
-    private static final Type<FlintArrival> TYPE=new Type<>(FlintArrival::new,FlintArrival::read,null);
+    private static FlintArrival load(ServerWorld world){
+        var manager=world.getPersistentStateManager();
+        //#if MC>=1.20.5
+        return manager.getOrCreate(new Type<>(FlintArrival::new,(nbt,registries)->read(nbt),null),"flint_arrival");
+        //#elseif MC>=1.20.2
+        return manager.getOrCreate(new Type<>(FlintArrival::new,FlintArrival::read,null),"flint_arrival");
+        //#else
+        return manager.getOrCreate(FlintArrival::read,FlintArrival::new,"flint_arrival");
+        //#endif
+    }
     private enum Status { NEW, WAITING, DONE, SKIP, RETURN_PENDING }
     private Status status=Status.NEW;
     private UUID companion, player;
     private long returnAfter;
     private NbtCompound continuity=new NbtCompound();
-    static void init(){ServerTickEvents.END_SERVER_TICK.register(FlintArrival::tick);}
-    private static FlintArrival read(NbtCompound nbt,RegistryWrapper.WrapperLookup registries){
+    private static FlintArrival read(NbtCompound nbt){
         FlintArrival arrival=new FlintArrival();
         try {arrival.status=Status.valueOf(nbt.getString("Status"));}
         catch(IllegalArgumentException e){arrival.status=Status.SKIP;}
@@ -39,20 +45,24 @@ final class FlintArrival extends PersistentState {
         else if(arrival.companion!=null&&arrival.status!=Status.RETURN_PENDING)arrival.status=Status.DONE;
         return arrival;
     }
-    @Override public NbtCompound writeNbt(NbtCompound nbt,RegistryWrapper.WrapperLookup registries){
+    //#if MC>=1.20.5
+    @Override public NbtCompound writeNbt(NbtCompound nbt,net.minecraft.registry.RegistryWrapper.WrapperLookup registries){
+    //#else
+    @Override public NbtCompound writeNbt(NbtCompound nbt){
+    //#endif
         nbt.putString("Status",status.name());
         if(companion!=null)nbt.putUuid("Companion",companion);
         if(player!=null)nbt.putUuid("Player",player);
         if(status==Status.RETURN_PENDING){nbt.putLong("ReturnAfter",returnAfter);nbt.put("Continuity",continuity);}
         return nbt;
     }
-    private static void tick(MinecraftServer server){
+    static void tick(MinecraftServer server){
         if(server.isDedicated()||server.getPlayerManager().getCurrentPlayerCount()!=1)return;
         ServerWorld world=server.getOverworld();
         if(world.getTime()%20!=0)return;
-        var owner=server.getPlayerManager().getPlayerList().getFirst();
+        var owner=server.getPlayerManager().getPlayerList().get(0);
         if(owner.getWorld()!=world)return;
-        var state=world.getPersistentStateManager().getOrCreate(TYPE,"flint_arrival");
+        var state=load(world);
         if(state.status==Status.NEW){
             state.status=world.getTime()<=NEW_WORLD_WINDOW&&server.getDefaultGameMode()==GameMode.SURVIVAL
                 &&owner.interactionManager.getGameMode()==GameMode.SURVIVAL?Status.WAITING:Status.SKIP;
@@ -76,13 +86,13 @@ final class FlintArrival extends PersistentState {
             actor->actor.isAlive()&&actor.isOwner(owner));
         if(!nearby.isEmpty()){
             // Adopt a sole existing local ally on first entry; never spawn another beside a living ally.
-            if(!returning&&nearby.size()==1)state.finish(nearby.getFirst().getUuid(),owner.getUuid());
+            if(!returning&&nearby.size()==1)state.finish(nearby.get(0).getUuid(),owner.getUuid());
             return;
         }
         var at=arrivalSpot(world,owner);
         if(at==null||!world.getEntitiesByClass(net.minecraft.entity.mob.HostileEntity.class,owner.getBoundingBox().expand(8),
             mob->mob.isAlive()&&owner.squaredDistanceTo(mob)<=64&&owner.canSee(mob)).isEmpty())return;
-        var companion=FlintMod.FLINT.create(world);
+        var companion=FlintMod.flint().create(world);
         if(companion==null)return;
         if(returning){
             companion.setUuid(state.companion);
@@ -94,7 +104,11 @@ final class FlintArrival extends PersistentState {
         companion.setBodyYaw(yaw);companion.setHeadYaw(yaw);
         // Pair without triggering vanilla tame-an-animal advancement at world creation.
         companion.setOwnerUuid(owner.getUuid());
+        //#if MC>=1.20.5
         companion.setTamed(true,true);
+        //#else
+        companion.setTamed(true);
+        //#endif
         companion.setPersistent();
         companion.setSitting(false);
         if(world.spawnEntity(companion)){
@@ -106,7 +120,7 @@ final class FlintArrival extends PersistentState {
         var server=dimension.getServer();
         if(!FlintConstruction.local(dimension)||actor.getOwnerUuid()==null)return;
         ServerWorld world=server.getOverworld();
-        var state=world.getPersistentStateManager().getOrCreate(TYPE,"flint_arrival");
+        var state=load(world);
         var owner=server.getPlayerManager().getPlayer(actor.getOwnerUuid());
         if(state.status!=Status.DONE||!actor.getUuid().equals(state.companion)||owner==null
             ||state.player!=null&&!state.player.equals(owner.getUuid()))return;

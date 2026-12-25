@@ -46,7 +46,7 @@ final class FlintDeposit {
             return ActionResult.PASS;
         for(var f:w.getEntitiesByClass(FlintEntity.class,p.getBoundingBox().expand(8),
             f->f.isAlive()&&f.isOwner(p)&&f.deposit().pending>w.getTime())){
-            if(!p.canInteractWithBlockAt(hit.getBlockPos(),0))return ActionResult.PASS;
+            if(!Compat.reaches(p,hit.getBlockPos()))return ActionResult.PASS;
             f.deposit().markChest(w,p,hit.getBlockPos());
             return ActionResult.CONSUME;
         }
@@ -61,7 +61,7 @@ final class FlintDeposit {
         if(w.getBlockState(at.up()).isSolidBlock(w,at.up()))return null;
         if(!w.getEntitiesByClass(net.minecraft.entity.passive.CatEntity.class,new net.minecraft.util.math.Box(at.up()),
             cat->cat.isInSittingPose()).isEmpty())return null;
-        var nbt=c.createNbt(w.getRegistryManager());
+        var nbt=Compat.toNbt(c);
         if(nbt.contains("LootTable")||nbt.contains("Lock")&&!nbt.getString("Lock").isEmpty())return null;
         return c;
     }
@@ -98,13 +98,13 @@ final class FlintDeposit {
         p.openHandledScreen(new net.minecraft.screen.SimpleNamedScreenHandlerFactory(
             (id,inv,user)->new FlintChestPicker(id,inv,snapshot,
                 ()->w.getTime()<expires&&canPick(w,p,at,c),
-                slot->start(w,p,at,c,slot,snapshot.getStack(slot).copyWithCount(1))),
+                slot->start(w,p,at,c,slot,Compat.copyWithCount(snapshot.getStack(slot),1))),
             Text.translatable("flint.chest_take.title")));
     }
     private boolean canPick(ServerWorld w,PlayerEntity p,BlockPos at,ChestBlockEntity expected){
         if(!FlintConstruction.local(w)||!p.isAlive()||p.isCreative()||p.isSpectator()||p.getWorld()!=w
             ||!actor.isAlive()||!actor.isOwner(p)||actor.getWorld()!=w||actor.squaredDistanceTo(p)>64
-            ||active()||actor.hasJobOtherThanDeposit()||!p.canInteractWithBlockAt(at,0)
+            ||active()||actor.hasJobOtherThanDeposit()||!Compat.reaches(p,at)
             ||chest(w,p,at)!=expected)return false;
         var hit=w.raycast(new RaycastContext(p.getEyePos(),Vec3d.ofCenter(at),
             RaycastContext.ShapeType.COLLIDER,RaycastContext.FluidHandling.NONE,p));
@@ -206,15 +206,15 @@ final class FlintDeposit {
     private static boolean matches(ChestBlockEntity chest,int slot,ItemStack sample){
         if(slot<0||slot>=chest.size()||sample.isEmpty())return false;
         var stack=chest.getStack(slot);
-        return !stack.isEmpty()&&ItemStack.areItemsAndComponentsEqual(stack,sample);
+        return !stack.isEmpty()&&Compat.sameStack(stack,sample);
     }
     // Commit on the authoritative tick, after revalidating the exact selected slot.
     private static int takeOne(FlintBag bag,ChestBlockEntity chest,int slot,ItemStack sample){
         if(!matches(chest,slot,sample))return 0;
         var source=chest.getStack(slot);
-        var piece=source.copyWithCount(1);
+        var piece=Compat.copyWithCount(source,1);
         if(!bag.canStoreWhole(piece)||bag.store(piece)!=1)return -1;
-        chest.setStack(slot,source.getCount()==1?ItemStack.EMPTY:source.copyWithCount(source.getCount()-1));
+        chest.setStack(slot,source.getCount()==1?ItemStack.EMPTY:Compat.copyWithCount(source,source.getCount()-1));
         chest.markDirty();bag.markDirty();
         return 1;
     }
@@ -227,12 +227,12 @@ final class FlintDeposit {
                 for(int j=0;j<chest.size()&&!src.isEmpty();j++){
                     var dst=chest.getStack(j);
                     if(!chest.isValid(j,src))continue;
-                    if(pass==0&&(dst.isEmpty()||!ItemStack.areItemsAndComponentsEqual(src,dst)))continue;
+                    if(pass==0&&(dst.isEmpty()||!Compat.sameStack(src,dst)))continue;
                     if(pass==1&&!dst.isEmpty())continue;
                     int max=Math.min(chest.getMaxCountPerStack(),src.getMaxCount());
                     int n=Math.min(src.getCount(),max-dst.getCount());
                     if(n<=0)continue;
-                    chest.setStack(j,src.copyWithCount(dst.getCount()+n));
+                    chest.setStack(j,Compat.copyWithCount(src,dst.getCount()+n));
                     src.decrement(n);moved+=n;
                 }
             }

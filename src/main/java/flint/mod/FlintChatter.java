@@ -35,8 +35,12 @@ final class FlintChatter {
         if(type==EntityType.TURTLE)return Topic.TURTLE;
         if(type==EntityType.LLAMA)return Topic.LLAMA;
         if(type==EntityType.PANDA)return Topic.PANDA;
+        //#if MC>=1.19.3
         if(type==EntityType.CAMEL)return Topic.CAMEL;
+        //#endif
+        //#if MC>=1.20.5
         if(type==EntityType.ARMADILLO)return Topic.ARMADILLO;
+        //#endif
         return null;
     }
 }

@@ -39,7 +39,7 @@ final class FlintTorch {
         for(Direction dir:new Direction[]{facing.rotateYClockwise(),facing.rotateYCounterclockwise(),facing,facing.getOpposite()}){
             BlockPos pos=feet.offset(dir);
             if(!w.isChunkLoaded(pos)||!w.getWorldBorder().contains(pos)||!w.canPlayerModifyAt(owner,pos)
-                ||!owner.canInteractWithBlockAt(pos,0)||!w.isAir(pos)||!w.isAir(pos.up())||!FlintCover.footing(w,pos)
+                ||!Compat.reaches(owner,pos)||!w.isAir(pos)||!w.isAir(pos.up())||!FlintCover.footing(w,pos)
                 ||w.getLightLevel(pos)>7||w.hasRain(pos)||!torch.canPlaceAt(w,pos)
                 ||flint.getEyePos().squaredDistanceTo(Vec3d.ofCenter(pos))>9
                 ||!w.getOtherEntities(null,new Box(pos),e->e.isAlive()&&!e.isSpectator()).isEmpty())continue;

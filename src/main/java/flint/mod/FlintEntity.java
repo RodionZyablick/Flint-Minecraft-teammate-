@@ -64,6 +64,7 @@ public final class FlintEntity extends TameableEntity {
     private int visualTalkAt;
     private long talkUntil;
     private static final TrackedData<Byte> FARMER=DataTracker.registerData(FlintEntity.class,TrackedDataHandlerRegistry.BYTE);
+    private static final TrackedData<Byte> MINER=DataTracker.registerData(FlintEntity.class,TrackedDataHandlerRegistry.BYTE);
     private static final TrackedData<Byte> BUILDER=DataTracker.registerData(FlintEntity.class,TrackedDataHandlerRegistry.BYTE);
     private static final TrackedData<Byte> EYES=DataTracker.registerData(FlintEntity.class,TrackedDataHandlerRegistry.BYTE);
     private static final TrackedData<Byte> RAIN_FACE=DataTracker.registerData(FlintEntity.class,TrackedDataHandlerRegistry.BYTE);
@@ -113,7 +114,31 @@ public final class FlintEntity extends TameableEntity {
         setEquipmentDropChance(EquipmentSlot.MAINHAND,0f);
         FlintLoadout.configureDrops(this);
     }
-    @Override protected void initDataTracker(DataTracker.Builder b){super.initDataTracker(b);b.add(TALKING,false);b.add(NOD,false);b.add(ENCLOSED,false);b.add(DEPOSIT_TARGET,java.util.Optional.empty());b.add(DOG_VISIT,false);b.add(EYES,(byte)0);b.add(WAVE,false);b.add(HOP,(byte)0);b.add(RAIN_FACE,(byte)0);b.add(FACE_INTENT,false);b.add(POINT,(byte)0);b.add(BUILDER,(byte)0);b.add(FARMER,(byte)0);}
+    //#if MC>=1.20.5
+    private static <T> void define(DataTracker.Builder b,TrackedData<T> key,T value){b.add(key,value);}
+    @Override protected void initDataTracker(DataTracker.Builder b){
+        super.initDataTracker(b);
+    //#else
+    private static <T> void define(DataTracker b,TrackedData<T> key,T value){b.startTracking(key,value);}
+    @Override protected void initDataTracker(){
+        super.initDataTracker();
+        var b=getDataTracker();
+    //#endif
+        define(b,TALKING,false);
+        define(b,NOD,false);
+        define(b,ENCLOSED,false);
+        define(b,DEPOSIT_TARGET,java.util.Optional.empty());
+        define(b,DOG_VISIT,false);
+        define(b,EYES,(byte)0);
+        define(b,WAVE,false);
+        define(b,HOP,(byte)0);
+        define(b,RAIN_FACE,(byte)0);
+        define(b,FACE_INTENT,false);
+        define(b,POINT,(byte)0);
+        define(b,BUILDER,(byte)0);
+        define(b,FARMER,(byte)0);
+        define(b,MINER,(byte)0);
+    }
     @Override public void onTrackedDataSet(TrackedData<?> data) {
         super.onTrackedDataSet(data);
         if(DOG_VISIT.equals(data)&&getDataTracker().get(DOG_VISIT))visualDogAt=age;
@@ -187,6 +212,10 @@ public final class FlintEntity extends TameableEntity {
             &&!houseReaction.active()&&!deposit.active()&&!hasJobOtherThanDeposit()&&!enclosure.active()
             &&!getDataTracker().get(NOD)&&!getDataTracker().get(TALKING)&&!getDataTracker().get(WAVE);
     }
+    //#if MC>=1.19.4 && MC<1.21
+    // Unmapped Tameable method: the world used to look up the owner.
+    @Override public net.minecraft.world.EntityView method_48926(){return getWorld();}
+    //#endif
     @Override public PassiveEntity createChild(ServerWorld world,PassiveEntity mate){return null;}
     @Override public boolean isBreedingItem(ItemStack stack){return false;}
     FlintConstruction construction(){return construction;}
@@ -219,6 +248,12 @@ public final class FlintEntity extends TameableEntity {
     int builderXp(){return getDataTracker().get(BUILDER)&15;}
     boolean builderActive(){return (getDataTracker().get(BUILDER)&16)!=0;}
     void syncFarmer(int xp,boolean active){getDataTracker().set(FARMER,(byte)(xp+(active?16:0)));}
+    /** Miner experience after which Flint also accepts iron ore. */
+    static final int IRON_XP=3;
+    void syncMiner(int xp,boolean active){getDataTracker().set(MINER,(byte)(xp+(active?16:0)));}
+    int minerXp(){return getDataTracker().get(MINER)&15;}
+    boolean minerActive(){return (getDataTracker().get(MINER)&16)!=0;}
+    void oreStudied(ServerWorld world,PlayerEntity owner,BlockPos pos){professions.ore(this,world,owner,pos,false);}
     int farmerXp(){return getDataTracker().get(FARMER)&15;}
     void coalOffer(PlayerEntity owner,BlockPos pos){
         stopWave();
@@ -227,9 +262,10 @@ public final class FlintEntity extends TameableEntity {
         getLookControl().lookAt(pos.getX()+.5,pos.getY()+.5,pos.getZ()+.5,34,28);
         swingHand(Hand.MAIN_HAND);
     }
-    void coalCollected(PlayerEntity owner){
+    void oreCollected(ServerWorld world,PlayerEntity owner,BlockPos pos,boolean iron){
+        homeLine(owner,iron?"flint.mine.done_iron":"flint.mine.done");
+        professions.ore(this,world,owner,pos,true);
         emote(FlintMind.Eye.DELIGHT,50);
-        homeLine(owner,"flint.mine.done");
     }
     boolean automaticWorkEnabled(){return !quiet&&!cave.paused();}
     boolean farmerActive(){return (getDataTracker().get(FARMER)&16)!=0;}
@@ -277,6 +313,9 @@ public final class FlintEntity extends TameableEntity {
     void homeLine(PlayerEntity p,Text line){
         var now=getWorld().getTime();mind.quietUntil(now+52);
         if(p!=null&&line!=null)p.sendMessage(line,true);
+        //#if SMOKE
+        FlintSmoke.say("says "+line);
+        //#endif
     }
     void finishGuide(PlayerEntity p,String key){
         equipStack(EquipmentSlot.MAINHAND,ItemStack.EMPTY);setSitting(true);
@@ -306,7 +345,7 @@ public final class FlintEntity extends TameableEntity {
     }
     boolean commandAccess(PlayerEntity p){
         return isAlive()&&p.isAlive()&&!p.isSpectator()&&isOwner(p)&&
-            p.getWorld()==getWorld()&&squaredDistanceTo(p)<=16&&p.canInteractWithEntity(this,0)&&p.canSee(this);
+            p.getWorld()==getWorld()&&squaredDistanceTo(p)<=16&&Compat.reaches(p,this)&&p.canSee(this);
     }
     @Override public ActionResult interactMob(PlayerEntity p,Hand hand){
         if(hand!=Hand.MAIN_HAND||p.isSpectator()||(isTamed()&&!isOwner(p)))return ActionResult.PASS;
@@ -390,8 +429,9 @@ public final class FlintEntity extends TameableEntity {
                 }
                 useCompass(p,action==FlintControl.Action.MARK_HOME);
             }
-            case BUILDER -> professions.selectTrack(this,p,false);
-            case FARMER -> professions.selectTrack(this,p,true);
+            case BUILDER -> professions.selectTrack(this,p,flint.mod.learning.FlintSkillTree.Track.BUILDER);
+            case FARMER -> professions.selectTrack(this,p,flint.mod.learning.FlintSkillTree.Track.FARMER);
+            case MINER -> professions.selectTrack(this,p,flint.mod.learning.FlintSkillTree.Track.MINER);
             case TALK -> {
                 if(tick<nextTalk||construction.active()||gather.active()||scouting()||fetching()||walk.guiding()||quiet
                     ||ledgeSpot!=null||(gaze instanceof HostileEntity h&&h.isAlive()))return;
@@ -430,25 +470,25 @@ public final class FlintEntity extends TameableEntity {
     NbtCompound saveContinuity(){
         NbtCompound saved=new NbtCompound();
         professions.write(saved);lessons.write(saved);
-        if(hasCustomName())saved.putString("FlintName",Text.Serialization.toJsonString(getCustomName(),getWorld().getRegistryManager()));
+        if(hasCustomName())saved.putString("FlintName",Compat.toJson(getCustomName(),getWorld()));
         return saved;
     }
     void restoreContinuity(NbtCompound saved){
         professions.read(saved);professions.sync(this);lessons.read(saved);
         if(saved.contains("FlintName",8)){
-            try{setCustomName(Text.Serialization.fromJson(saved.getString("FlintName"),getWorld().getRegistryManager()));}
+            try{setCustomName(Compat.fromJson(saved.getString("FlintName"),getWorld()));}
             catch(RuntimeException ignored){/* Keep the default name if the persisted component is invalid. */}
         }
     }
     @Override public void writeCustomDataToNbt(NbtCompound nbt){
-        super.writeCustomDataToNbt(nbt);professions.write(nbt);lessons.write(nbt);bag.write(nbt,getWorld().getRegistryManager());loadout.write(nbt,getWorld().getRegistryManager());snack.write(nbt);
+        super.writeCustomDataToNbt(nbt);professions.write(nbt);lessons.write(nbt);bag.write(nbt);loadout.write(nbt);snack.write(nbt);
         if(quiet)nbt.putBoolean("FlintQuiet",true);
         gather.writeWheatBed(nbt);
         if(cave.paused())nbt.putBoolean("FlintCavePaused",true);
         if(home!=null&&homeDimension!=null){nbt.putLong("FlintHome",home.asLong());nbt.putString("FlintHomeDimension",homeDimension.toString());}
     }
     @Override public void readCustomDataFromNbt(NbtCompound nbt){
-        super.readCustomDataFromNbt(nbt);professions.read(nbt);professions.sync(this);lessons.read(nbt);bag.read(nbt,getWorld().getRegistryManager());loadout.read(nbt,getWorld().getRegistryManager());snack.read(nbt);
+        super.readCustomDataFromNbt(nbt);professions.read(nbt);professions.sync(this);lessons.read(nbt);bag.read(nbt);loadout.read(nbt);snack.read(nbt);
         quiet=nbt.getBoolean("FlintQuiet");quietSince=-1;if(quiet)setSitting(true);
         gather.readWheatBed(nbt);
         if(nbt.getBoolean("FlintCavePaused"))cave.pause();else cave.resume();

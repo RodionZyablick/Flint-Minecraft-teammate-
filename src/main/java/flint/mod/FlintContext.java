@@ -2,7 +2,6 @@ package flint.mod;
 
 import java.util.function.Consumer;
 
-import net.minecraft.component.DataComponentTypes;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
@@ -36,8 +35,13 @@ final class FlintContext {
     static Kind kind(ItemStack shown) {
         if(shown.isEmpty())return null;
         if(shown.isIn(ItemTags.FLOWERS))return Kind.FLOWER;
-        if(shown.contains(DataComponentTypes.FOOD))return Kind.FOOD;
-        if(shown.contains(DataComponentTypes.TOOL))return Kind.TOOL;
+        //#if MC>=1.20.5
+        if(shown.contains(net.minecraft.component.DataComponentTypes.FOOD))return Kind.FOOD;
+        if(shown.contains(net.minecraft.component.DataComponentTypes.TOOL))return Kind.TOOL;
+        //#else
+        if(shown.isFood())return Kind.FOOD;
+        if(shown.getItem() instanceof net.minecraft.item.ToolItem)return Kind.TOOL;
+        //#endif
         return null;
     }
 

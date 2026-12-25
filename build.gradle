@@ -1,0 +1,4 @@
+plugins {
+    id 'dev.architectury.loom' version '1.11.458' apply false
+}
+// `./gradlew build` leaves every release jar in build/libs.

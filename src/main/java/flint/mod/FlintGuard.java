@@ -39,9 +39,9 @@ final class FlintGuard {
         if(threat==null)return false;
         nextHit=now+20;
         ItemStack appearance=sword.copy();
-        if(!threat.damage(flint.getDamageSources().mobAttack(flint),4f))return false;
+        if(!threat.damage(Compat.attackBy(flint),4f))return false;
         // This is the owner's real sword, not the temporary avatar pose.
-        sword.damage(1,world,null,item->{});
+        Compat.wear(sword,world);
         if(sword.isEmpty())loadout.setStack(4,ItemStack.EMPTY);
         loadout.markDirty();
         pose=appearance;
