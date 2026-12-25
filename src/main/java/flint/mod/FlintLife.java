@@ -582,6 +582,9 @@ final class FlintLife {
         if(mood==Mood.OFFENDED){answer("offended.talk");return;}
         if(!flint.freeToPlay()){flint.homeLine(owner,"flint.menu.busy");return;}
         BlockPos spot=hidingPlace(w,owner);
+        //#if SMOKE
+        FlintSmoke.say("hides at "+spot);
+        //#endif
         if(spot==null){if(!speak("hide.nowhere",true))flint.homeLine(owner,"flint.play.nowhere");return;}
         var path=flint.getNavigation().findPathTo(spot,0);
         flint.prepareGather();stand();
@@ -592,8 +595,8 @@ final class FlintLife {
     private BlockPos hidingPlace(ServerWorld w,PlayerEntity owner){
         var random=flint.getRandom();
         int tries=0;
-        for(int i=0;i<400&&tries<12;i++){
-            var p=owner.getBlockPos().add(random.nextInt(29)-14,random.nextInt(7)-3,random.nextInt(29)-14);
+        for(int i=0;i<2000&&tries<12;i++){
+            var p=owner.getBlockPos().add(random.nextInt(29)-14,random.nextInt(5)-2,random.nextInt(29)-14);
             double d=owner.squaredDistanceTo(Vec3d.ofBottomCenter(p));
             if(d<30||d>200||!FlintCover.footing(w,p)||visible(w,owner,p))continue;
             tries++;
@@ -617,6 +620,9 @@ final class FlintLife {
     }
     void endGame(){
         if(!playing())return;
+        //#if SMOKE
+        FlintSmoke.say("game "+game+" ends at "+flint.getPos()+" hurt "+flint.hurtTime+" from "+new Throwable().getStackTrace()[1]);
+        //#endif
         game=Game.NONE;flint.getNavigation().stop();flint.restPose(0);
     }
     void playTick(ServerWorld w,PlayerEntity p){

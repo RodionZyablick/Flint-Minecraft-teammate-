@@ -76,6 +76,10 @@ public final class FlintEntity extends TameableEntity {
     void delight(int ticks){emote(FlintMind.Eye.DELIGHT,ticks);}
     void praised(PlayerEntity owner){homeLine(owner,Text.translatable("flint.say.praise_"+getRandom().nextInt(3)));}
     boolean freeToPlay(){return isOnGround()&&!isTouchingWater()&&!hasJobOtherThanDeposit()&&!deposit.active()&&!hasVehicle()&&!isLeashed();}
+    /** Companion and owner pass through each other: he never shoves them, and nobody blocks his way to work. */
+    @Override public void pushAwayFrom(net.minecraft.entity.Entity other){if(!owned(other))super.pushAwayFrom(other);}
+    @Override protected void pushAway(net.minecraft.entity.Entity other){if(!owned(other))super.pushAway(other);}
+    private boolean owned(net.minecraft.entity.Entity other){return other instanceof PlayerEntity p&&isOwner(p);}
     private final FlintFishing fishing=new FlintFishing(this);
     FlintFishing fishing(){return fishing;}
     private final FlintCatchUp catchUp=new FlintCatchUp();

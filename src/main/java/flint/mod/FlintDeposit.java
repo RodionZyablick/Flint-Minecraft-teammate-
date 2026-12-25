@@ -29,7 +29,7 @@ final class FlintDeposit {
     private BlockPos target, origin;
     private ChestBlockEntity identity;
     private boolean returning, wasSitting, movedItems;
-    FlintDeposit(FlintEntity actor){this.actor=actor;}
+    FlintDeposit(FlintEntity actor){this.actor=actor;step=new FlintStep(actor);}
     boolean active(){return target!=null;}
 
     void arm(ServerWorld w,PlayerEntity p,boolean take){
@@ -114,6 +114,8 @@ final class FlintDeposit {
         Path chosen=null;
         for(var d:new Direction[]{Direction.NORTH,Direction.SOUTH,Direction.WEST,Direction.EAST}){
             var found=route(w,at.offset(d));
+            var owner=actor.getOwner(); // Not on the owner's own feet while another side is free.
+            if(found!=null&&chosen!=null&&owner!=null&&owner.getBoundingBox().intersects(new net.minecraft.util.math.Box(at.offset(d))))continue;
             if(found!=null&&(chosen==null||found.getLength()<chosen.getLength()))chosen=found;
         }
         return chosen;
@@ -125,18 +127,15 @@ final class FlintDeposit {
         grace=w.getTime()+10;
         var center=Vec3d.ofCenter(target);
         if(actor.squaredDistanceTo(center)<5){ // The last half step is not worth a path.
-            for(var d:new Direction[]{Direction.NORTH,Direction.SOUTH,Direction.WEST,Direction.EAST}){
-                var spot=target.offset(d);
-                if(spot.getY()!=actor.getBlockY()||Math.abs(actor.getX()-spot.getX()-.5)>.8||Math.abs(actor.getZ()-spot.getZ()-.5)>.8||!FlintCover.footing(w,spot))continue;
-                actor.getNavigation().stop();
-                actor.getMoveControl().moveTo(spot.getX()+.5,spot.getY(),spot.getZ()+.5,.9);
-                return true;
-            }
+            var spots=new java.util.ArrayList<BlockPos>();
+            for(var d:Direction.Type.HORIZONTAL)if(FlintCover.footing(w,target.offset(d)))spots.add(target.offset(d));
+            if(step.start(spots)){grace=w.getTime()+20;return true;}
         }
         var path=beside(w,target);
         return path!=null&&actor.getNavigation().startMovingAlong(path,.95);
     }
     private int tries;
+    private final FlintStep step;
     private void start(ServerWorld w,PlayerEntity p,BlockPos at,ChestBlockEntity c,int slot,ItemStack sample){
         if(slot>=0){
             if(!canPick(w,p,at,c))return;
@@ -152,11 +151,14 @@ final class FlintDeposit {
             actor.setSitting(wasSitting);actor.homeLine(p,"flint.deposit.no_path");return;
         }
         target=at.toImmutable();origin=before.toImmutable();identity=c;returning=false;movedItems=false;
-        transferred=false;reachAt=-1;tries=0;takeSample=sample;takeSlot=slot;
+        transferred=false;reachAt=-1;tries=0;step.reset();takeSample=sample;takeSlot=slot;
         timeout=w.getTime()+180;grace=w.getTime()+10;
         actor.homeLine(p,sample.isEmpty()?"flint.deposit.go":"flint.chest_take.go");
     }
     boolean stop(PlayerEntity p,String key){
+        //#if SMOKE
+        if(active()&&key!=null)FlintSmoke.say("deposit ends "+key+" at "+actor.getPos()+" chest "+target+" tries "+tries+" reach "+reachAt+" owner "+(p==null?null:p.getPos()));
+        //#endif
         boolean had=active()||pending>0;
         clearPick();
         if(active()){
@@ -224,7 +226,7 @@ final class FlintDeposit {
             if(back==null||!actor.getNavigation().startMovingAlong(back,.95)){stop(p,null);return;}
             grace=now+10;timeout=now+160;return;
         }
-        if(now>=grace&&actor.getNavigation().isIdle()&&!again(w))stop(p,"flint.deposit.no_path");
+        if(!step.tick()&&now>=grace&&actor.getNavigation().isIdle()&&!again(w))stop(p,"flint.deposit.no_path");
     }
     private static boolean matches(ChestBlockEntity chest,int slot,ItemStack sample){
         if(slot<0||slot>=chest.size()||sample.isEmpty())return false;

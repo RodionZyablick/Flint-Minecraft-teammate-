@@ -56,9 +56,9 @@ final class FlintGather {
     private BlockPos treeRoot;
     private Block treeBlock;
     private int treeCut;
-    private int nudges;
+    private final FlintStep step;
 
-    FlintGather(FlintEntity flint){this.flint=flint;}
+    FlintGather(FlintEntity flint){this.flint=flint;step=new FlintStep(flint);}
     boolean active(){return target!=null;}
     void writeWheatBed(net.minecraft.nbt.NbtCompound nbt){
         if(wheatBed==null||wheatWorld==null)return;
@@ -436,11 +436,11 @@ final class FlintGather {
             if(inProgress!=null&&!inProgress.isFinished()&&!coalPath(w,inProgress,inProgress.getCurrentNodeIndex())){
                 endOre(w,p,"flint.mine.unsafe");return;
             }
-            if(now<nextPath||!nav.isIdle())return;
+            if(step.tick()||now<nextPath||!nav.isIdle())return;
             nextPath=now+15;
             Path best=null;
             var spots=spots(w,target,1);
-            if(nudge(spots))return;
+            if(step.start(spots))return;
             for(var spot:spots){
                 var candidate=nav.findPathTo(spot,0);
                 if(coalPath(w,candidate,0)){best=candidate;break;}
@@ -470,7 +470,7 @@ final class FlintGather {
         veinMined++;
         BlockPos next=veinMined<veinLimit()&&usablePick(coalTool,ore)&&room(ore)?nextInVein(w,p,mined,ore):null;
         if(next==null){endOre(w,p,null);return;}
-        target=next;expected=w.getBlockState(next);work=0;nextPath=0;expires=now+200;nudges=0;
+        target=next;expected=w.getBlockState(next);work=0;nextPath=0;expires=now+200;step.reset();
     }
     private static Text oreName(BlockState ore){return ore.getBlock().getName();}
     /** After at least one block, stopping early is still a success worth reporting. */
@@ -495,8 +495,12 @@ final class FlintGather {
 
     void stop(ServerWorld w,PlayerEntity p,String line){
         if(!active())return;
+        //#if SMOKE
+        if(line!=null&&!line.equals("flint.gather.done"))FlintSmoke.say("gather ends "+line+" at "+flint.getPos()+" target "+target+" detours "+detours+" owner "+p.getPos()
+            +" safe "+(coal?coalSafe(w,p,target):allowed(w,p,target))+" sees "+sees(w)+" path "+flint.getNavigation().getCurrentPath()+" from "+new Throwable().getStackTrace()[2].getLineNumber());
+        //#endif
         if(work>0)w.setBlockBreakingInfo(flint.getId(),target,-1);
-        target=null;expected=null;work=0;farming=false;autoWheat=false;coal=false;toolSlot=-1;coalTool=ItemStack.EMPTY;veinMined=0;tree.clear();treeRoot=null;treeCut=0;nudges=0;detours=0;
+        target=null;expected=null;work=0;farming=false;autoWheat=false;coal=false;toolSlot=-1;coalTool=ItemStack.EMPTY;veinMined=0;tree.clear();treeRoot=null;treeCut=0;step.reset();detours=0;
         flint.getNavigation().stop();flint.setSitting(wasSitting);
         if(line!=null)flint.homeLine(p,line);
     }
@@ -534,21 +538,9 @@ final class FlintGather {
         return w.getBlockState(at.down()).isSideSolidFullSquare(w,at.down(),Direction.UP)
             &&(owner==null||!owner.getBoundingBox().intersects(new Box(at.up())));
     }
-    /** Half a step short of a good block, where the game already counts the path as walked: go to its middle. */
-    private boolean nudge(java.util.List<BlockPos> spots){
-        if(nudges>=3)return false;
-        for(var spot:spots){
-            if(spot.getY()!=flint.getBlockY()||Math.abs(flint.getX()-spot.getX()-.5)>.8||Math.abs(flint.getZ()-spot.getZ()-.5)>.8)continue;
-            nudges++;
-            flint.getNavigation().stop();
-            flint.getMoveControl().moveTo(spot.getX()+.5,spot.getY(),spot.getZ()+.5,.9);
-            return true;
-        }
-        return false;
-    }
     private boolean route(ServerWorld w){
         var spots=spots(w,target,1);
-        if(nudge(spots))return true;
+        if(step.start(spots))return true;
         // One search for all of them at once.
         var path=spots.isEmpty()?null:flint.getNavigation().findPathTo(new HashSet<>(spots),0);
         return path!=null&&path.reachesTarget()&&flint.getNavigation().startMovingAlong(path,.94);
@@ -584,7 +576,7 @@ final class FlintGather {
         if(treeCut>0?away>TREE_REACH_SQ:away>TRUNK_REACH_SQ||!sees(w)){
             if(treeCut>0){finishTree(w,p,null);return;}
             if(work>0){w.setBlockBreakingInfo(flint.getId(),target,-1);work=0;}
-            if(now>=nextPath&&flint.getNavigation().isIdle()){
+            if(!step.tick()&&now>=nextPath&&flint.getNavigation().isIdle()){
                 nextPath=now+16;
                 // Paths are not found in mid-jump or while somebody is in the way, so one refusal is not the end.
                 if(route(w))detours=0;
