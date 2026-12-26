@@ -195,6 +195,7 @@ final class FlintDays {
         server(()->{for(int x:new int[]{7,10,13})for(int z=-3;z<=3;z++)for(int y=0;y<3;y++)if(z!=(x==10?-3:3))set(x,y,z,Blocks.STONE);return null;});
         tell("Флинт, давай поиграем в прятки");
         soon("goes and hides",25,()->flint().life().playing()&&flint().restPose()==1);
+        hold("stays down in his hiding place",40,()->flint().life().playing()&&flint().restPose()==1);
         now("cannot be seen from there",()->!player().canSee(flint()));
         server(()->{for(var d:Direction.Type.HORIZONTAL){var p=flint().getBlockPos().offset(d);
             if(FlintCover.footing(world(),p)){player().teleport(world(),p.getX()+.5,p.getY(),p.getZ()+.5,0,0);break;}}return null;});

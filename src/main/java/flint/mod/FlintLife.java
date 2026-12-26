@@ -562,6 +562,7 @@ final class FlintLife {
     // --- sitting down together ---
 
     private void rest(ServerWorld w,ServerPlayerEntity owner,boolean free,long now){
+        if(playing())return; // The game decides about his pose.
         boolean waiting=flint.isSitting()&&!flint.hasJobOtherThanDeposit()&&!flint.deposit().active();
         boolean together=free&&talkative>0&&now-ownerSince>240&&flint.squaredDistanceTo(owner)<=20&&!owner.isUsingItem()
             &&mood!=Mood.SCARED&&w.getEntitiesByClass(HostileEntity.class,flint.getBoundingBox().expand(12),h->h.isAlive()).isEmpty();
