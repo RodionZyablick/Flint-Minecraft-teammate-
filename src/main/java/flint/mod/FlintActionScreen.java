@@ -1,7 +1,5 @@
 package flint.mod;
 
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.item.Item;
@@ -29,8 +27,11 @@ final class FlintActionScreen extends Screen {
         Entry.act("craft_sticks",Items.STICK,CRAFT_STICKS),Entry.act("craft_pick",Items.WOODEN_PICKAXE,CRAFT_PICK),
         Entry.act("craft_torch",Items.COAL,CRAFT_TORCH)};
     private static final Entry[] CHEST={Entry.act("rad_take",Items.HOPPER,TAKE_CHEST),Entry.act("rad_put",Items.CHEST,DEPOSIT)};
-    private static final Entry[] DIALOGUE={Entry.act("talk",Items.PAPER,TALK),Entry.act("quiet",Items.FEATHER,QUIET)};
+    private static final Entry[] DIALOGUE={Entry.act("talk",Items.PAPER,TALK),Entry.act("story",Items.WRITABLE_BOOK,STORY),
+        Entry.act("pet",Items.HEART_OF_THE_SEA,PET),Entry.act("play",Items.LEATHER_BOOTS,PLAY),
+        Entry.act("fish",Items.FISHING_ROD,FISH),Entry.act("quiet",Items.FEATHER,QUIET)};
     private static final Identifier SKIN=FlintMod.id("textures/entity/flint.png");
+    private static final Identifier MARK=FlintMod.id("textures/gui/watermark.png");
     private static final Identifier[][] RINGS=new Identifier[7][];
     static {
         for(int n:new int[]{2,3,5,6}){
@@ -49,10 +50,10 @@ final class FlintActionScreen extends Screen {
         return mc!=null&&mc.player!=null&&mc.world==f.getWorld()&&!f.isRemoved()&&f.commandAccess(mc.player);
     }
     static void send(FlintEntity f,FlintControl.Action action){
-        if(ClientPlayNetworking.canSend(FlintControl.Command.ID)){
-            FlintClient.selectResourceFor(action,f.getWorld());
-            ClientPlayNetworking.send(new FlintControl.Command(f.getId(),action.ordinal()));
-        }
+        var mc=net.minecraft.client.MinecraftClient.getInstance();
+        if(mc.getServer()==null||mc.player==null)return;
+        FlintClient.selectResourceFor(action,f.getWorld());
+        FlintControl.submit(mc.getServer(),mc.player.getUuid(),f.getId(),action);
     }
     @Override public boolean shouldPause(){return false;}
     @Override public void tick(){if(!valid(flint,client))close();}
@@ -93,28 +94,37 @@ final class FlintActionScreen extends Screen {
         if(key==InputUtil.GLFW_KEY_BACKSPACE&&page!=Page.MAIN){open(Page.MAIN);return true;}
         return super.keyPressed(key,scan,modifiers);
     }
-    @Override public void renderBackground(DrawContext context,int mouseX,int mouseY,float delta){}
-    @Override public void render(DrawContext c,int mouseX,int mouseY,float delta){
+    //#if MC>=1.20.2
+    @Override public void renderBackground(net.minecraft.client.gui.DrawContext context,int mouseX,int mouseY,float delta){}
+    //#endif
+    //#if MC>=1.20
+    @Override public void render(net.minecraft.client.gui.DrawContext raw,int mouseX,int mouseY,float delta){
+    //#else
+    @Override public void render(net.minecraft.client.util.math.MatrixStack raw,int mouseX,int mouseY,float delta){
+    //#endif
+        var c=new FlintCanvas(raw,textRenderer);
         c.fill(0,0,width,height,0xa30a1116);
         int cx=layout.cx(),cy=layout.cy(),rad=layout.radius(),size=rad*2;
-        if(rad<38){c.drawCenteredTextWithShadow(textRenderer,t("rad_small"),cx,cy,0xffeee9da);return;}
+        if(rad<38){c.centered(t("rad_small"),cx,cy,0xffeee9da);return;}
         var options=entries();
         int active=keyboard?selection:layout.hit(mouseX,mouseY,options.length);
-        c.drawTexture(RINGS[options.length][active+1],cx-rad,cy-rad,size,size,0,0,240,240,240,240);
+        c.texture(RINGS[options.length][active+1],cx-rad,cy-rad,size,size,0,0,240,240,240,240);
         // Central focus stays stationary; longer translations live in the footer, not across sector boundaries.
         if(page==Page.MAIN){
-            c.drawTexture(SKIN,cx-13,cy-17,26,26,8,8,8,8,64,64);
-            c.drawTexture(SKIN,cx-13,cy-17,26,26,40,8,8,8,64,64);
-        }else c.drawCenteredTextWithShadow(textRenderer,t("rad_back"),cx,cy-4,0xffe9d5a3);
+            c.texture(SKIN,cx-13,cy-17,26,26,8,8,8,8,64,64);
+            c.texture(SKIN,cx-13,cy-17,26,26,40,8,8,8,64,64);
+        }else c.centered(t("rad_back"),cx,cy-4,0xffe9d5a3);
         for(int i=0;i<options.length;i++){
             double a=layout.angle(i,options.length);
             int x=cx+(int)Math.round(rad*.66*Math.cos(a)),y=cy+(int)Math.round(rad*.66*Math.sin(a));
-            c.drawItem(options[i].icon,x-8,y-11);
-            if(rad>=65)c.drawCenteredTextWithShadow(textRenderer,t(options[i].label),x,y+8,i==active?0xffffe3a7:0xffe9f2ef);
+            c.item(options[i].icon,x-8,y-11);
+            if(rad>=65)c.centered(t(options[i].label),x,y+8,i==active?0xffffe3a7:0xffe9f2ef);
         }
         Text title=page==Page.MAIN?getTitle():t(switch(page){case MOVE -> "rad_move";case WORK -> "rad_work";case TALK -> "rad_talk";default -> "rad_chest";});
-        c.drawCenteredTextWithShadow(textRenderer,title,cx,cy-rad-16,0xffffe3a7);
+        c.centered(title,cx,cy-rad-16,0xffffe3a7);
         Text footer=active<0?t("rad_hint"):t(switch(options[active].label){case "rad_take" -> "take_chest";case "rad_put" -> "deposit";default -> options[active].label;});
-        c.drawCenteredTextWithShadow(textRenderer,footer,cx,cy+rad+8,0xffe9f2ef);
+        c.centered(footer,cx,cy+rad+8,0xffe9f2ef);
+        // The author's mark, only where it cannot touch the wheel.
+        if(cx-rad>44)c.texture(MARK,width-38,height-38,32,32,0,0,32,32,32,32);
     }
 }

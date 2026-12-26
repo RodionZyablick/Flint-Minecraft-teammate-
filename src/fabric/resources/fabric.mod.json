@@ -1,0 +1,12 @@
+{
+  "schemaVersion":1,
+  "id":"flint",
+  "version":"${version}",
+  "name":"Flint",
+  "icon":"flint_logo.png",
+  "description":"A small companion for a single-player world.",
+  "environment":"*",
+  "entrypoints":{"main":["flint.mod.FlintFabric"],"client":["flint.mod.FlintFabricClient"]},
+  "mixins":[{"config":"flint.client.mixins.json","environment":"client"}],
+  "depends":{"fabricloader":">=${fabricLoader}","minecraft":">=${from} <${before}","java":">=${java}","fabric-api":"*"}
+}

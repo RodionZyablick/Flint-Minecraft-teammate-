@@ -23,6 +23,8 @@ final class FlintJump {
         if(recoverUntil>0){flint.getNavigation().stop();recoverUntil=0;}
     }
 
+    void abort(){inAir=false;cancelPrep();plan=null;flint.hopPose(0);}
+
     private static boolean airColumn(ServerWorld w,BlockPos p){
         if(w.isOutOfHeightLimit(p.up(3))||!w.isChunkLoaded(p)||!w.getWorldBorder().contains(p))return false;
         for(int i=0;i<=3;i++){

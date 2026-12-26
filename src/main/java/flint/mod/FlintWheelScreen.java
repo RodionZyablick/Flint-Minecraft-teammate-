@@ -1,6 +1,5 @@
 package flint.mod;
 
-import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
@@ -34,10 +33,16 @@ final class FlintWheelScreen extends Screen {
             rad=Math.min(86,Math.max(40,(ph-65)/2));cx=left+18+rad;cy=top+41+rad;
             px=cx+rad+12;py=top+48;infoWidth=left+pw-14-px;
         }
-        addDrawableChild(net.minecraft.client.gui.widget.ButtonWidget.builder(FlintActionScreen.t("train"),b->{
-            if(focus<2&&FlintActionScreen.valid(actor,client))
-                FlintActionScreen.send(actor,focus==0?FlintControl.Action.BUILDER:FlintControl.Action.FARMER);
-        }).dimensions(left+pw-124,top+4,95,20).build());
+        net.minecraft.client.gui.widget.ButtonWidget.PressAction train=b->{
+            if(FlintActionScreen.valid(actor,client))
+                FlintActionScreen.send(actor,switch(focus){case 0->FlintControl.Action.BUILDER;case 1->FlintControl.Action.FARMER;default->FlintControl.Action.MINER;});
+        };
+        //#if MC>=1.19.3
+        addDrawableChild(net.minecraft.client.gui.widget.ButtonWidget.builder(FlintActionScreen.t("train"),train)
+            .dimensions(left+pw-124,top+4,95,20).build());
+        //#else
+        addDrawableChild(new net.minecraft.client.gui.widget.ButtonWidget(left+pw-124,top+4,95,20,FlintActionScreen.t("train"),train));
+        //#endif
 
     }
     @Override public boolean shouldPause(){return false;}
@@ -47,7 +52,7 @@ final class FlintWheelScreen extends Screen {
         if(client==null||client.player==null||client.world==null||actor.isRemoved()||!actor.isAlive()
             ||!actor.isOwner(client.player)||!FlintActionScreen.valid(actor,client)){if(client!=null)client.setScreen(null);}
         if(client==null||client.player==null)return;
-        for(var widget:children())if(widget instanceof net.minecraft.client.gui.widget.ButtonWidget b)b.active=focus<2&&!client.player.isCreative();
+        for(var widget:children())if(widget instanceof net.minecraft.client.gui.widget.ButtonWidget b)b.active=!client.player.isCreative();
     }
     private int sector(double x,double y){
         double dx=x-cx,dy=y-cy,r2=dx*dx+dy*dy;
@@ -77,57 +82,60 @@ final class FlintWheelScreen extends Screen {
         if(key==InputUtil.GLFW_KEY_LEFT||key==InputUtil.GLFW_KEY_UP){choose((focus+2)%3);return true;}
         return super.keyPressed(key,scan,modifiers);
     }
-    @Override public void renderBackground(DrawContext context,int mouseX,int mouseY,float delta){}
-    @Override public void render(DrawContext ctx,int mouseX,int mouseY,float delta){
+    //#if MC>=1.20.2
+    @Override public void renderBackground(net.minecraft.client.gui.DrawContext context,int mouseX,int mouseY,float delta){}
+    //#endif
+    //#if MC>=1.20
+    @Override public void render(net.minecraft.client.gui.DrawContext raw,int mouseX,int mouseY,float delta){
+    //#else
+    @Override public void render(net.minecraft.client.util.math.MatrixStack raw,int mouseX,int mouseY,float delta){
+    //#endif
+        var ctx=new FlintCanvas(raw,textRenderer);
         ctx.fill(0,0,width,height,0xaf080e12);
         ctx.fill(left-1,top-1,left+pw+1,top+ph+1,0xff47605e);
         ctx.fill(left,top,left+pw,top+ph,0xff111d23);
         ctx.fill(left,top,left+pw,top+27,0xff1b2b31);
         ctx.fill(left+8,top+8,left+11,top+19,COLORS[focus]);
-        ctx.drawTextWithShadow(textRenderer,getTitle(),left+17,top+10,WHITE);
+        ctx.text(getTitle(),left+17,top+10,WHITE);
         boolean over=mouseX>=left+pw-26&&mouseX<left+pw-6&&mouseY>=top+5&&mouseY<top+25;
         ctx.fill(left+pw-26,top+5,left+pw-6,top+25,over?0xff466362:0xff2b4147);
-        ctx.drawCenteredTextWithShadow(textRenderer,"×",left+pw-16,top+11,WHITE);
+        ctx.centered(Text.literal("×"),left+pw-16,top+11,WHITE);
         int active=sector(mouseX,mouseY);
         int r=2*rad;
-        ctx.drawTexture(RINGS[focus],cx-rad,cy-rad,r,r,0,0,180,180,180,180);
+        ctx.texture(RINGS[focus],cx-rad,cy-rad,r,r,0,0,180,180,180,180);
         int side=Math.max(16,rad*2/7);
-        ctx.drawTexture(SKIN,cx-side/2,cy-side/2,side,side,8,8,8,8,64,64);
-        ctx.drawTexture(SKIN,cx-side/2,cy-side/2,side,side,40,8,8,8,64,64);
+        ctx.texture(SKIN,cx-side/2,cy-side/2,side,side,8,8,8,8,64,64);
+        ctx.texture(SKIN,cx-side/2,cy-side/2,side,side,40,8,8,8,64,64);
         for(int i=0;i<3;i++){
             double distance=rad*.63;
             int tx=cx+(int)Math.round(Math.cos(ANGLES[i])*distance);
             int ty=cy+(int)Math.round(Math.sin(ANGLES[i])*distance);
-            ctx.drawItem(ICONS[i],tx-8,ty-9);
-            if(rad>=64)ctx.drawCenteredTextWithShadow(textRenderer,t(ROLES[i]),tx,ty+10,i==active||i==focus?WHITE:DIM);
+            ctx.item(ICONS[i],tx-8,ty-9);
+            if(rad>=64)ctx.centered(t(ROLES[i]),tx,ty+10,i==active||i==focus?WHITE:DIM);
         }
         int panelBottom=top+ph-compactBottom();
         ctx.fill(px-4,py-4,px+infoWidth+4,panelBottom,0xff17262c);
-        ctx.drawTextWithShadow(textRenderer,t(ROLES[focus]),px,py,COLORS[focus]);
-        if(focus<2){
-            int xp=focus==0?actor.builderXp():actor.farmerXp();
-            int barY=py+32;
-            ctx.drawTextWithShadow(textRenderer,t((focus==0?actor.builderActive():actor.farmerActive())?"enabled":"disabled"),px,py+13,DIM);
-            ctx.drawTextWithShadow(textRenderer,t("experience",xp,12),px,py+23,WHITE);
-            ctx.fill(px,barY+4,px+infoWidth,barY+10,0xff364a50);
-            if(xp>0)ctx.fill(px,barY+4,px+infoWidth*xp/12,barY+10,COLORS[focus]);
-            for(int at:new int[]{3,7}){int tx=px+infoWidth*at/12;ctx.fill(tx,barY+3,tx+1,barY+11,0xff121c22);}
-            if(panelBottom>=barY+29){
-                String rank=xp>=12?"master":xp>=7?"practiced":xp>=3?"apprentice":"beginner";
-                ctx.drawTextWithShadow(textRenderer,t(rank),px,barY+17,WHITE);
-            }
-            if(panelBottom>=barY+56)paragraph(ctx,t(ROLES[focus]+"_help"),barY+33,panelBottom,DIM);
-        }else{
-            ctx.drawTextWithShadow(textRenderer,t("preview"),px,py+13,DIM);
-            if(panelBottom>=py+52)paragraph(ctx,t(ROLES[focus]+"_help"),py+29,panelBottom,WHITE);
+        ctx.text(t(ROLES[focus]),px,py,COLORS[focus]);
+        int xp=switch(focus){case 0->actor.builderXp();case 1->actor.farmerXp();default->actor.minerXp();};
+        boolean training=switch(focus){case 0->actor.builderActive();case 1->actor.farmerActive();default->actor.minerActive();};
+        int barY=py+32;
+        ctx.text(t(training?"enabled":"disabled"),px,py+13,DIM);
+        ctx.text(t("experience",xp,12),px,py+23,WHITE);
+        ctx.fill(px,barY+4,px+infoWidth,barY+10,0xff364a50);
+        if(xp>0)ctx.fill(px,barY+4,px+infoWidth*xp/12,barY+10,COLORS[focus]);
+        for(int at:new int[]{3,7}){int tx=px+infoWidth*at/12;ctx.fill(tx,barY+3,tx+1,barY+11,0xff121c22);}
+        if(panelBottom>=barY+29){
+            String rank=xp>=12?"master":xp>=7?"practiced":xp>=3?"apprentice":"beginner";
+            ctx.text(t(rank),px,barY+17,WHITE);
         }
-        if(!compact||ph>=225)ctx.drawCenteredTextWithShadow(textRenderer,t("keys"),width/2,top+ph-13,DIM);
-        super.render(ctx,mouseX,mouseY,delta);
+        if(panelBottom>=barY+56)paragraph(ctx,t(ROLES[focus]+"_help"),barY+33,panelBottom,DIM);
+        if(!compact||ph>=225)ctx.centered(t("keys"),width/2,top+ph-13,DIM);
+        super.render(raw,mouseX,mouseY,delta);
     }
-    private void paragraph(DrawContext ctx,Text text,int y,int bottom,int color){
+    private void paragraph(FlintCanvas ctx,Text text,int y,int bottom,int color){
         for(var line:textRenderer.wrapLines(text,infoWidth)){
             if(y+10>bottom)break;
-            ctx.drawTextWithShadow(textRenderer,line,px,y,color);y+=11;
+            ctx.text(line,px,y,color);y+=11;
         }
     }
     private int compactBottom(){return !compact||ph>=225?22:5;}

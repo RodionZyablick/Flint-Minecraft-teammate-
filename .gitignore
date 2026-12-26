@@ -1,4 +1,5 @@
 /build/
+/versions/
 /qa-client/
 /qa-server/
 /saves/
@@ -11,9 +12,6 @@
 .env
 *.tmp
 *.jar
-!dist/flint-companion-0.1.0-alpha.63.jar
-/tools/*.json
-/tools/*.tiny
-/tools/api-intermediary/
-/tools/api-named/
-/tools/libs/
+!/dist/*.jar
+!/gradle/wrapper/gradle-wrapper.jar
+__pycache__/

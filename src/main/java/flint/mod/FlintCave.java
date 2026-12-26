@@ -17,11 +17,11 @@ final class FlintCave {
     void pause(){paused=true;eligibleSince=-1;}
     void resume(){paused=false;eligibleSince=-1;}
     boolean tick(ServerWorld w,PlayerEntity owner){
+        long tick=w.getTime();
+        if((tick+flint.getId())%5!=0)return false;
         if(paused||!FlintConstruction.local(w)||!flint.commandAccess(owner)||owner.isCreative()
             ||!owner.getAbilities().allowModifyWorld||owner.isSneaking()||owner.isUsingItem()
             ||!owner.isOnGround()||!flint.isOnGround()){eligibleSince=-1;return false;}
-        long tick=w.getTime();
-        if((tick+flint.getId())%5!=0)return false;
         BlockPos here=owner.getBlockPos(), companion=flint.getBlockPos();
         if(lastSample!=tick-5)eligibleSince=-1;
         lastSample=tick;

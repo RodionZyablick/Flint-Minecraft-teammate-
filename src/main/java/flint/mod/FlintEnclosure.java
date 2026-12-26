@@ -62,6 +62,7 @@ final class FlintEnclosure {
             if(escaping&&at.getY()==cell.getY()&&at.getManhattanDistance(cell)==1){relax();return true;}
             reset(true);return false;
         }
+        if(cell==null&&(now+actor.getId())%4!=0)return false;
         boolean boxed=enclosed(w,at);
         if(cell==null){
             if(!boxed)return false;

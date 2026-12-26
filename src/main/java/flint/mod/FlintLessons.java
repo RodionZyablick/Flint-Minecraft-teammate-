@@ -62,6 +62,9 @@ final class FlintLessons {
             case ALREADY_LEARNED -> flint.homeLine(player,Text.translatable("flint.lesson.familiar",oreName));
             default -> {}
         }
+        if((p.outcome()==OreSkill.Outcome.ADVANCED||p.outcome()==OreSkill.Outcome.LEARNED)&&w instanceof net.minecraft.server.world.ServerWorld server){
+            flint.oreStudied(server,player,sample.pos);
+        }
     }
     Sample newOreAhead(World w){
         if(!skill.learned(Ore.IRON)&&!skill.learned(Ore.DIAMOND))return null;

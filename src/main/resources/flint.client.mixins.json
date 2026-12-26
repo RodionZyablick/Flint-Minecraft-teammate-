@@ -1,8 +1,10 @@
 {
-  "required": true,
+  "required": false,
   "minVersion": "0.8",
   "package": "flint.mod.mixin",
-  "compatibilityLevel": "JAVA_21",
+  "compatibilityLevel": "JAVA_${bytecode}",
+  "refmap": "flint.refmap.json",
+  "mixins": ["BlockPlaceMixin"],
   "client": ["ChestLidMixin"],
-  "injectors": {"defaultRequire": 1}
+  "injectors": {"defaultRequire": 0}
 }

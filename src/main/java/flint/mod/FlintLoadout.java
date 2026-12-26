@@ -2,11 +2,9 @@ package flint.mod;
 
 import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.player.PlayerEntity;
-import net.minecraft.inventory.Inventories;
 import net.minecraft.inventory.Inventory;
 import net.minecraft.item.*;
 import net.minecraft.nbt.NbtCompound;
-import net.minecraft.registry.RegistryWrapper;
 import net.minecraft.util.collection.DefaultedList;
 
 /** One owner-facing view: vanilla worn armor/shield, a weapon reserve, and the original nine cargo slots. */
@@ -28,7 +26,7 @@ final class FlintLoadout implements Inventory {
     @Override public ItemStack getStack(int i){
         if(i>=9)return flint.bag().getStack(i-9);
         if(i<4)return flint.getEquippedStack(WORN[i]);
-        if(i==4)return weapon.getFirst();
+        if(i==4)return weapon.get(0);
         if(i==5)return flint.getOffHandStack();
         return ItemStack.EMPTY;
     }
@@ -53,20 +51,20 @@ final class FlintLoadout implements Inventory {
         if(i>=9)return true;
         if(i<4)return stack.getItem() instanceof ArmorItem armor&&armor.getSlotType()==WORN[i];
         var item=stack.getItem();
-        if(i==4)return item instanceof SwordItem||item instanceof AxeItem||item instanceof BowItem||item instanceof CrossbowItem||item instanceof TridentItem;
+        if(i==4)return FlintGuard.weapon(stack)||item instanceof BowItem||item instanceof CrossbowItem||item instanceof TridentItem;
         return i==5&&item instanceof ShieldItem;
     }
     @Override public void markDirty(){flint.bag().markDirty();}
     @Override public boolean canPlayerUse(PlayerEntity player){return flint.commandAccess(player);}
     @Override public void clear(){for(int i=0;i<size();i++)setStack(i,ItemStack.EMPTY);}
-    void write(NbtCompound nbt,RegistryWrapper.WrapperLookup registries){
+    void write(NbtCompound nbt){
         NbtCompound saved=new NbtCompound();
-        Inventories.writeNbt(saved,weapon,registries);
+        Compat.writeStacks(saved,weapon,flint.getWorld());
         nbt.put("FlintWeapon",saved);
     }
-    void read(NbtCompound nbt,RegistryWrapper.WrapperLookup registries){
+    void read(NbtCompound nbt){
         weapon.clear();
-        Inventories.readNbt(nbt.getCompound("FlintWeapon"),weapon,registries);
+        Compat.readStacks(nbt.getCompound("FlintWeapon"),weapon,flint.getWorld());
         configureDrops(flint);
     }
     void drop(){

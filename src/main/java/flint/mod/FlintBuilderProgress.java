@@ -17,11 +17,11 @@ final class FlintBuilderProgress {
     void sync(FlintEntity flint){
         flint.syncBuilder(tree.progress(Track.BUILDER).xp(),tree.selected()==Track.BUILDER);
         flint.syncFarmer(tree.progress(Track.FARMER).xp(),tree.selected()==Track.FARMER);
+        flint.syncMiner(tree.progress(Track.MINER).xp(),tree.selected()==Track.MINER);
     }
 
-    void selectTrack(FlintEntity flint,PlayerEntity p,boolean farmer){
+    void selectTrack(FlintEntity flint,PlayerEntity p,Track track){
         if(p.isCreative()||flint.construction().active())return;
-        var track=farmer?Track.FARMER:Track.BUILDER;
         tree.select(tree.selected()==track?Track.NONE:track,true);
         sync(flint);
     }
@@ -56,6 +56,16 @@ final class FlintBuilderProgress {
         }
     }
 
+    /** A pattern continued to its end counts like any other small build, once per place. */
+    void rhythm(FlintEntity flint,ServerWorld w,PlayerEntity p,BlockPos pos){
+        if(!FlintConstruction.local(w)||!flint.isOwner(p)||p.isCreative())return;
+        var result=tree.credit(new Evidence(Fact.SMALL_BUILD,
+            new Anchor(w.getRegistryKey().getValue().toString(),pos.getX(),pos.getY(),pos.getZ()),true,true));
+        if(result.gained()<=0)return;
+        sync(flint);
+        p.sendMessage(Text.translatable("flint.rhythm.xp",result.gained(),result.progress().xp(),FlintSkillTree.MAX_XP),false);
+    }
+
     void crop(FlintEntity flint,ServerWorld w,PlayerEntity p,BlockPos pos){
         if(!FlintConstruction.local(w)||!flint.isOwner(p)||p.isCreative())return;
         var result=tree.credit(new Evidence(Fact.HARVEST_AND_REPLANT,
@@ -64,6 +74,19 @@ final class FlintBuilderProgress {
             sync(flint);
             flint.homeLine(p,Text.translatable("flint.farm.xp",result.gained(),result.progress().xp(),FlintSkillTree.MAX_XP));
         }
+    }
+
+    /** A demonstrated iron/diamond deposit or one ore block mined by Flint himself. */
+    void ore(FlintEntity flint,ServerWorld w,PlayerEntity p,BlockPos pos,boolean harvested){
+        if(!FlintConstruction.local(w)||!flint.isOwner(p)||p.isCreative())return;
+        int before=tree.progress(Track.MINER).xp();
+        var result=tree.credit(new Evidence(harvested?Fact.ORE_HARVEST:Fact.ORE_STUDY,
+            new Anchor(w.getRegistryKey().getValue().toString(),pos.getX(),pos.getY(),pos.getZ()),true,true));
+        if(result.gained()<=0)return;
+        sync(flint);
+        int xp=result.progress().xp();
+        flint.homeLine(p,Text.translatable("flint.mine.xp",result.gained(),xp,FlintSkillTree.MAX_XP));
+        if(before<FlintEntity.VEIN_XP&&xp>=FlintEntity.VEIN_XP)p.sendMessage(Text.translatable("flint.mine.vein_unlocked"),false);
     }
 
     void write(NbtCompound nbt){

@@ -128,12 +128,15 @@ final class FlintScout {
         finish(p,report);
     }
 
+    void abandon(){if(active())finish(null,null);}
     private void finish(PlayerEntity p,Text text){
         leg=null;base=null;goal=null;sight=null;
         flint.getNavigation().stop();flint.setSitting(sat);
         flint.equipStack(EquipmentSlot.MAINHAND,ItemStack.EMPTY);
         if(p!=null&&text!=null&&flint.squaredDistanceTo(p)<=196)p.sendMessage(text,false);
     }
+
+    void abort(){if(active())finish(null,null);}
 
     void tick(ServerWorld w,PlayerEntity p){
         if(!active())return;

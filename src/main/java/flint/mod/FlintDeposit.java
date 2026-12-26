@@ -29,7 +29,7 @@ final class FlintDeposit {
     private BlockPos target, origin;
     private ChestBlockEntity identity;
     private boolean returning, wasSitting, movedItems;
-    FlintDeposit(FlintEntity actor){this.actor=actor;}
+    FlintDeposit(FlintEntity actor){this.actor=actor;step=new FlintStep(actor);}
     boolean active(){return target!=null;}
 
     void arm(ServerWorld w,PlayerEntity p,boolean take){
@@ -46,7 +46,7 @@ final class FlintDeposit {
             return ActionResult.PASS;
         for(var f:w.getEntitiesByClass(FlintEntity.class,p.getBoundingBox().expand(8),
             f->f.isAlive()&&f.isOwner(p)&&f.deposit().pending>w.getTime())){
-            if(!p.canInteractWithBlockAt(hit.getBlockPos(),0))return ActionResult.PASS;
+            if(!Compat.reaches(p,hit.getBlockPos()))return ActionResult.PASS;
             f.deposit().markChest(w,p,hit.getBlockPos());
             return ActionResult.CONSUME;
         }
@@ -61,7 +61,7 @@ final class FlintDeposit {
         if(w.getBlockState(at.up()).isSolidBlock(w,at.up()))return null;
         if(!w.getEntitiesByClass(net.minecraft.entity.passive.CatEntity.class,new net.minecraft.util.math.Box(at.up()),
             cat->cat.isInSittingPose()).isEmpty())return null;
-        var nbt=c.createNbt(w.getRegistryManager());
+        var nbt=Compat.toNbt(c);
         if(nbt.contains("LootTable")||nbt.contains("Lock")&&!nbt.getString("Lock").isEmpty())return null;
         return c;
     }
@@ -98,18 +98,44 @@ final class FlintDeposit {
         p.openHandledScreen(new net.minecraft.screen.SimpleNamedScreenHandlerFactory(
             (id,inv,user)->new FlintChestPicker(id,inv,snapshot,
                 ()->w.getTime()<expires&&canPick(w,p,at,c),
-                slot->start(w,p,at,c,slot,snapshot.getStack(slot).copyWithCount(1))),
+                slot->start(w,p,at,c,slot,Compat.copyWithCount(snapshot.getStack(slot),1))),
             Text.translatable("flint.chest_take.title")));
     }
     private boolean canPick(ServerWorld w,PlayerEntity p,BlockPos at,ChestBlockEntity expected){
         if(!FlintConstruction.local(w)||!p.isAlive()||p.isCreative()||p.isSpectator()||p.getWorld()!=w
             ||!actor.isAlive()||!actor.isOwner(p)||actor.getWorld()!=w||actor.squaredDistanceTo(p)>64
-            ||active()||actor.hasJobOtherThanDeposit()||!p.canInteractWithBlockAt(at,0)
+            ||active()||actor.hasJobOtherThanDeposit()||!Compat.reaches(p,at)
             ||chest(w,p,at)!=expected)return false;
         var hit=w.raycast(new RaycastContext(p.getEyePos(),Vec3d.ofCenter(at),
             RaycastContext.ShapeType.COLLIDER,RaycastContext.FluidHandling.NONE,p));
         return hit.getBlockPos().equals(at);
     }
+    private Path beside(ServerWorld w,BlockPos at){
+        Path chosen=null;
+        for(var d:new Direction[]{Direction.NORTH,Direction.SOUTH,Direction.WEST,Direction.EAST}){
+            var found=route(w,at.offset(d));
+            var owner=actor.getOwner(); // Not on the owner's own feet while another side is free.
+            if(found!=null&&chosen!=null&&owner!=null&&owner.getBoundingBox().intersects(new net.minecraft.util.math.Box(at.offset(d))))continue;
+            if(found!=null&&(chosen==null||found.getLength()<chosen.getLength()))chosen=found;
+        }
+        return chosen;
+    }
+    /** Pushed away or half a step short: walk up again, a few times at most. */
+    private boolean again(ServerWorld w){
+        if(transferred||++tries>4)return false;
+        if(reachAt>=0){reachAt=-1;actor.depositPose(null);}
+        grace=w.getTime()+10;
+        var center=Vec3d.ofCenter(target);
+        if(actor.squaredDistanceTo(center)<5){ // The last half step is not worth a path.
+            var spots=new java.util.ArrayList<BlockPos>();
+            for(var d:Direction.Type.HORIZONTAL)if(FlintCover.footing(w,target.offset(d)))spots.add(target.offset(d));
+            if(step.start(spots)){grace=w.getTime()+20;return true;}
+        }
+        var path=beside(w,target);
+        return path!=null&&actor.getNavigation().startMovingAlong(path,.95);
+    }
+    private int tries;
+    private final FlintStep step;
     private void start(ServerWorld w,PlayerEntity p,BlockPos at,ChestBlockEntity c,int slot,ItemStack sample){
         if(slot>=0){
             if(!canPick(w,p,at,c))return;
@@ -118,22 +144,21 @@ final class FlintDeposit {
         }
         var before=actor.getBlockPos();
         boolean nearby=actor.squaredDistanceTo(Vec3d.ofCenter(at))<2.8&&sees(w,at);
-        Path chosen=null;
-        for(var d:new Direction[]{Direction.NORTH,Direction.SOUTH,Direction.WEST,Direction.EAST}){
-            var found=route(w,at.offset(d));
-            if(found!=null&&(chosen==null||found.getLength()<chosen.getLength()))chosen=found;
-        }
+        Path chosen=beside(w,at);
         if(!nearby&&chosen==null){actor.homeLine(p,"flint.deposit.no_path");return;}
         wasSitting=actor.isSitting();actor.prepareFetch();
         if(!nearby&&!actor.getNavigation().startMovingAlong(chosen,.95)){
             actor.setSitting(wasSitting);actor.homeLine(p,"flint.deposit.no_path");return;
         }
         target=at.toImmutable();origin=before.toImmutable();identity=c;returning=false;movedItems=false;
-        transferred=false;reachAt=-1;takeSample=sample;takeSlot=slot;
+        transferred=false;reachAt=-1;tries=0;step.reset();takeSample=sample;takeSlot=slot;
         timeout=w.getTime()+180;grace=w.getTime()+10;
         actor.homeLine(p,sample.isEmpty()?"flint.deposit.go":"flint.chest_take.go");
     }
     boolean stop(PlayerEntity p,String key){
+        //#if SMOKE
+        if(active()&&key!=null)FlintSmoke.say("deposit ends "+key+" at "+actor.getPos()+" chest "+target+" tries "+tries+" reach "+reachAt+" owner "+(p==null?null:p.getPos()));
+        //#endif
         boolean had=active()||pending>0;
         clearPick();
         if(active()){
@@ -167,7 +192,7 @@ final class FlintDeposit {
         var center=Vec3d.ofCenter(target);
         actor.getLookControl().lookAt(center.x,center.y,center.z,40,35);
         boolean canReach=actor.isOnGround()&&actor.squaredDistanceTo(center)<2.8&&sees(w,target);
-        if(reachAt>=0&&!canReach){stop(p,transferred?null:"flint.deposit.cancel");return;}
+        if(reachAt>=0&&!canReach){if(!again(w))stop(p,transferred?null:"flint.deposit.cancel");return;}
         if(canReach){
             if(reachAt<0){
                 actor.getNavigation().stop();
@@ -201,20 +226,20 @@ final class FlintDeposit {
             if(back==null||!actor.getNavigation().startMovingAlong(back,.95)){stop(p,null);return;}
             grace=now+10;timeout=now+160;return;
         }
-        if(now>=grace&&actor.getNavigation().isIdle())stop(p,"flint.deposit.no_path");
+        if(!step.tick()&&now>=grace&&actor.getNavigation().isIdle()&&!again(w))stop(p,"flint.deposit.no_path");
     }
     private static boolean matches(ChestBlockEntity chest,int slot,ItemStack sample){
         if(slot<0||slot>=chest.size()||sample.isEmpty())return false;
         var stack=chest.getStack(slot);
-        return !stack.isEmpty()&&ItemStack.areItemsAndComponentsEqual(stack,sample);
+        return !stack.isEmpty()&&Compat.sameStack(stack,sample);
     }
     // Commit on the authoritative tick, after revalidating the exact selected slot.
     private static int takeOne(FlintBag bag,ChestBlockEntity chest,int slot,ItemStack sample){
         if(!matches(chest,slot,sample))return 0;
         var source=chest.getStack(slot);
-        var piece=source.copyWithCount(1);
+        var piece=Compat.copyWithCount(source,1);
         if(!bag.canStoreWhole(piece)||bag.store(piece)!=1)return -1;
-        chest.setStack(slot,source.getCount()==1?ItemStack.EMPTY:source.copyWithCount(source.getCount()-1));
+        chest.setStack(slot,source.getCount()==1?ItemStack.EMPTY:Compat.copyWithCount(source,source.getCount()-1));
         chest.markDirty();bag.markDirty();
         return 1;
     }
@@ -227,12 +252,12 @@ final class FlintDeposit {
                 for(int j=0;j<chest.size()&&!src.isEmpty();j++){
                     var dst=chest.getStack(j);
                     if(!chest.isValid(j,src))continue;
-                    if(pass==0&&(dst.isEmpty()||!ItemStack.areItemsAndComponentsEqual(src,dst)))continue;
+                    if(pass==0&&(dst.isEmpty()||!Compat.sameStack(src,dst)))continue;
                     if(pass==1&&!dst.isEmpty())continue;
                     int max=Math.min(chest.getMaxCountPerStack(),src.getMaxCount());
                     int n=Math.min(src.getCount(),max-dst.getCount());
                     if(n<=0)continue;
-                    chest.setStack(j,src.copyWithCount(dst.getCount()+n));
+                    chest.setStack(j,Compat.copyWithCount(src,dst.getCount()+n));
                     src.decrement(n);moved+=n;
                 }
             }

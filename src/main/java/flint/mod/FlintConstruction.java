@@ -21,7 +21,6 @@ import net.minecraft.text.MutableText;
 import net.minecraft.text.Text;
 import net.minecraft.util.ActionResult;
 import net.minecraft.util.Hand;
-import net.minecraft.util.TypedActionResult;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.math.BlockPos;
@@ -51,7 +50,14 @@ final class FlintConstruction {
     }
     private static final java.util.Set<Block> FENCES=java.util.Set.of(Blocks.OAK_FENCE,
         Blocks.SPRUCE_FENCE,Blocks.BIRCH_FENCE,Blocks.JUNGLE_FENCE,Blocks.ACACIA_FENCE,
-        Blocks.DARK_OAK_FENCE,Blocks.MANGROVE_FENCE,Blocks.CHERRY_FENCE,Blocks.BAMBOO_FENCE);
+        Blocks.DARK_OAK_FENCE,Blocks.MANGROVE_FENCE
+        //#if MC>=1.19.3
+        ,Blocks.BAMBOO_FENCE
+        //#endif
+        //#if MC>=1.19.4
+        ,Blocks.CHERRY_FENCE
+        //#endif
+        );
     private final FlintEntity flint;
     private Draft draft;
     private Draft offer;
@@ -69,7 +75,9 @@ final class FlintConstruction {
     private record Stand(BlockPos feet, Path route){}
     private static List<Template> catalog;
     FlintConstruction(FlintEntity flint){this.flint=flint;}
-    boolean active(){return building;}
+    /** Continuing the owner's pattern counts as building: nothing else may start meanwhile. */
+    boolean active(){return building||flint.rhythm().active();}
+    void abort(){reset();}
     private static synchronized List<Template> templates(){
         if(catalog!=null)return catalog;
         List<Template> output=new ArrayList<>();
@@ -77,7 +85,7 @@ final class FlintConstruction {
             if(plan.cells().isEmpty()||plan.cells().size()>MAX_CELLS)throw new IllegalArgumentException(plan.id());
             List<Voxel> voxels=new ArrayList<>();Map<Item,Integer> costs=new LinkedHashMap<>();
             for(Cell c:plan.cells()){
-                var id=Identifier.ofVanilla(c.block());
+                var id=Compat.id("minecraft",c.block());
                 if(!Registries.BLOCK.containsId(id))throw new IllegalArgumentException("Missing block "+id);
                 var block=Registries.BLOCK.get(id);
                 var state=block.getDefaultState();
@@ -99,9 +107,8 @@ final class FlintConstruction {
     }
     // Item-in-air and item-on-block are different packets. Keep the same
     // owner-only stop gesture on both so a placed block can't hide the stop.
-    static TypedActionResult<ItemStack> bookInAir(PlayerEntity p,World w,Hand hand){
-        var stack=p.getStackInHand(hand);
-        return stopNearest(p,w,hand)?TypedActionResult.consume(stack):TypedActionResult.pass(stack);
+    static ActionResult bookInAir(PlayerEntity p,World w,Hand hand){
+        return stopNearest(p,w,hand)?ActionResult.CONSUME:ActionResult.PASS;
     }
     private static boolean stopNearest(PlayerEntity owner,World w,Hand hand){
         if(hand!=Hand.MAIN_HAND||!owner.isAlive()||owner.isSpectator()||!owner.isSneaking()
@@ -131,7 +138,7 @@ final class FlintConstruction {
     static ActionResult markFence(PlayerEntity p,World w,Hand hand,BlockHitResult hit){
         if(hand!=Hand.MAIN_HAND||!p.isAlive()||p.isSpectator()||p.isSneaking()
             ||!p.getMainHandStack().isOf(Items.BRICK)||!p.getAbilities().allowModifyWorld
-            ||hit.getSide()!=Direction.UP||!p.canInteractWithBlockAt(hit.getBlockPos(),0)
+            ||hit.getSide()!=Direction.UP||!Compat.reaches(p,hit.getBlockPos())
             ||!(w instanceof ServerWorld server)||!local(server))return ActionResult.PASS;
         var actor=w.getEntitiesByClass(FlintEntity.class,p.getBoundingBox().expand(10),
             f->f.isAlive()&&f.isOwner(p)&&f.squaredDistanceTo(p)<=100).stream()
@@ -164,7 +171,7 @@ final class FlintConstruction {
             &&!w.hasRain(d.origin.up())&&!w.hasRain(flint.getBlockPos().up());
     }
     private void previewFence(PlayerEntity p,ServerWorld w,BlockPos site){
-        if(building||flint.midHop()||flint.fetching()||flint.scouting()||flint.gather().active()||flint.isGuidingHome()){
+        if(active()||flint.midHop()||flint.fetching()||flint.scouting()||flint.gather().active()||flint.isGuidingHome()){
             info(p,"flint.build.busy");return;
         }
         draft=null;
@@ -199,7 +206,7 @@ final class FlintConstruction {
         long now=w.getTime();
         if(offer!=null){
             if(now>=offer.expires||draft!=null||!canOffer(w,p)||!fenceValid(w,p,offer)
-                ||!p.canInteractWithBlockAt(offer.origin,0)||!clearSight(w,p,Vec3d.ofCenter(offer.origin))
+                ||!Compat.reaches(p,offer.origin)||!clearSight(w,p,Vec3d.ofCenter(offer.origin))
                 ||flint.bag().count(offer.gap.material.asItem())==0){offer=null;return;}
             return;
         }
@@ -210,7 +217,7 @@ final class FlintConstruction {
         Draft best=null;double bestAngle=.79;
         for(int dy=-1;dy<=1;dy++)for(int dx=-4;dx<=4;dx++)for(int dz=-4;dz<=4;dz++){
             BlockPos pos=center.add(dx,dy,dz);
-            if(mentioned.contains(pos)||!inspectable(w,pos)||!p.canInteractWithBlockAt(pos,0))continue;
+            if(mentioned.contains(pos)||!inspectable(w,pos)||!Compat.reaches(p,pos))continue;
             Vec3d target=Vec3d.ofCenter(pos);var delta=target.subtract(p.getEyePos());
             double angle=p.getRotationVec(1).dotProduct(delta.normalize());
             if(angle<=bestAngle||flint.getEyePos().squaredDistanceTo(target)>25)continue;
@@ -219,7 +226,7 @@ final class FlintConstruction {
             var candidate=fenceDraft(pos,gap,now+240);
             if(!fenceValid(w,p,candidate)||!clearSight(w,p,target)||!clearSight(w,flint,target)
                 ||!w.getOtherEntities(null,new Box(pos).expand(0,.5,0),e->e instanceof LivingEntity&&e.isAlive()
-                    ||e instanceof net.minecraft.entity.vehicle.VehicleEntity).isEmpty())continue;
+                    ||Compat.vehicle(e)).isEmpty())continue;
             best=candidate;bestAngle=angle;
         }
         if(best==null)return;
@@ -227,17 +234,25 @@ final class FlintConstruction {
         if(mentioned.size()>32)mentioned.remove(mentioned.iterator().next());
         nextOffer=now+600;
         flint.fenceIdea(p,Vec3d.ofCenter(best.origin));
+        flint.ask(FlintEntity.Question.FENCE,235);
     }
     boolean cancelFromWheel(PlayerEntity p){
+        if(flint.rhythm().active()){flint.rhythm().stop(p,"flint.rhythm.stopped");return true;}
+        if(flint.rhythm().asking()){flint.rhythm().decline(p);return true;}
         if(building||draft!=null){stopAndReport(p);return true;}
         if(offer==null)return false;
         offer=null;info(p,"flint.fence.skip");return true;
     }
     void confirmFromWheel(PlayerEntity p,ServerWorld w){
-        if(building){info(p,"flint.build.busy");return;}
+        if(active()){info(p,"flint.build.busy");return;}
+        if(flint.rhythm().asking()){flint.rhythm().accept(w,p);return;}
         if(offer!=null){replyToFence(p,w);return;}
         if(draft==null){info(p,"flint.menu.no_plan");return;}
         confirm(p,w,draft.personal,draft.gap!=null,false,false);
+    }
+    void answerFence(PlayerEntity p,ServerWorld w,boolean yes){
+        if(offer==null)return;
+        if(yes)replyToFence(p,w);else{offer=null;info(p,"flint.fence.skip");}
     }
     private boolean replyToFence(PlayerEntity p,ServerWorld w){
         if(assisted&&building){
@@ -260,7 +275,7 @@ final class FlintConstruction {
         if(stopNearest(owner,w,hand))return ActionResult.CONSUME;
         boolean personal=owner.getStackInHand(hand).isOf(Items.PAPER);
         if(hand!=Hand.MAIN_HAND||owner.isSpectator()||(!personal&&!owner.getStackInHand(hand).isOf(Items.BOOK))
-           ||!owner.getAbilities().allowModifyWorld||!owner.canInteractWithBlockAt(hit.getBlockPos(),0)||hit.getSide()!=Direction.UP)return ActionResult.PASS;
+           ||!owner.getAbilities().allowModifyWorld||!Compat.reaches(owner,hit.getBlockPos())||hit.getSide()!=Direction.UP)return ActionResult.PASS;
         if(!(w instanceof ServerWorld server)||!local(server))return ActionResult.PASS;
         var near=w.getEntitiesByClass(FlintEntity.class,owner.getBoundingBox().expand(11),
             f->f.isAlive()&&f.isOwner(owner)&&!f.scouting()&&!f.fetching()&&!f.midHop()&&!f.isGuidingHome()&&f.squaredDistanceTo(owner)<=121);
@@ -395,7 +410,7 @@ final class FlintConstruction {
     }
     private void info(PlayerEntity p,String key){flint.homeLine(p,key);}
     void preview(PlayerEntity p,ServerWorld w,BlockPos site,boolean reroll){
-        if(building||flint.midHop()||flint.fetching()||flint.gather().active()){info(p,"flint.build.busy");return;}
+        if(active()||flint.midHop()||flint.fetching()||flint.gather().active()){info(p,"flint.build.busy");return;}
         if(reroll&&draft!=null&&draft.origin.getSquaredDistance(site)>144){info(p,"flint.build.move");return;}
         List<Draft> possible=new ArrayList<>();
         for(Template t:templates()){
@@ -412,7 +427,7 @@ final class FlintConstruction {
             if(!different.isEmpty())possible=new ArrayList<>(different);
         }
         // The first starter plan is deliberate in Creative; survival palettes fit stock and randomize.
-        draft=(!reroll&&p.isCreative())?possible.getFirst():possible.get(w.random.nextInt(possible.size()));
+        draft=(!reroll&&p.isCreative())?possible.get(0):possible.get(w.random.nextInt(possible.size()));
         Plan selected=draft.template.plan;
         flint.homeLine(p,Text.translatable("flint.build.preview",Text.translatable("flint.build.plan."+selected.id()),selected.width(),selected.depth()));
         p.sendMessage(Text.translatable("flint.build.materials",materialList(draft.template.materials)),false);
@@ -433,7 +448,7 @@ final class FlintConstruction {
         return new Draft(template,site,expires,true,needsWood);
     }
     private void previewStep(PlayerEntity p,ServerWorld w,BlockPos site){
-        if(building||flint.midHop()||flint.fetching()||flint.gather().active()){info(p,"flint.build.busy");return;}
+        if(active()||flint.midHop()||flint.fetching()||flint.gather().active()){info(p,"flint.build.busy");return;}
         var candidate=step(w,site,flint.bag().plank(w,2),w.getTime()+PREVIEW_TICKS);
         if(candidate==null||!fits(candidate,p,w)){draft=null;info(p,"flint.build.no_site");return;}
         draft=candidate;outline(w,draft);
@@ -462,7 +477,7 @@ final class FlintConstruction {
         draft=ready;outline(w,draft);info(p,"flint.bag.step_preview");
     }
     private void previewBridge(PlayerEntity p,ServerWorld w,BlockPos start,Direction facing){
-        if(building||flint.midHop()||flint.fetching()||flint.gather().active()){info(p,"flint.build.busy");return;}
+        if(active()||flint.midHop()||flint.fetching()||flint.gather().active()){info(p,"flint.build.busy");return;}
         Item plank=flint.bag().plank(w,4);
         if(!(plank instanceof BlockItem wood)){
             draft=null;info(p,"flint.bag.bridge_missing");return;
@@ -487,7 +502,7 @@ final class FlintConstruction {
         if(building){info(p,"flint.build.busy");return;}
         if(draft==null||w.getTime()>=draft.expires){draft=null;info(p,fence?"flint.fence.select":personal?"flint.bag.step_select":"flint.build.select");return;}
         if((draft.gap!=null)!=fence){info(p,fence?"flint.fence.select":"flint.fence.confirm");return;}
-        if(fence&&(!p.getAbilities().allowModifyWorld||!p.canInteractWithBlockAt(draft.origin,0))){
+        if(fence&&(!p.getAbilities().allowModifyWorld||!Compat.reaches(p,draft.origin))){
             reset();info(p,"flint.fence.invalid");return;
         }
         if(draft.personal!=personal){info(p,draft.personal?(bridge(draft)?"flint.bag.bridge_preview":"flint.bag.step_preview"):"flint.build.select");return;}
@@ -510,7 +525,7 @@ final class FlintConstruction {
                 flint.setSitting(true);info(p,"flint.build.no_stand");return;
             }
             workSpot=stand.feet;workDeadline=w.getTime()+130;
-            flint.equipStack(EquipmentSlot.MAINHAND,new ItemStack(draft.template.cells.getFirst().item));
+            flint.equipStack(EquipmentSlot.MAINHAND,new ItemStack(draft.template.cells.get(0).item));
         }
         building=true;nextVoxel=0;nextPlacement=w.getTime()+18;pauseUntil=0;nextHint=0;
         info(p,workSpot!=null?"flint.build.walk_to_stand":"flint.build.start");
@@ -538,6 +553,7 @@ final class FlintConstruction {
     private static void at(ServerWorld w,double x,double y,double z){
         w.spawnParticles(ParticleTypes.END_ROD,x,y,z,1,0,.07,0,0);
     }
+    void abandon(){if(building){reset();flint.setSitting(false);}}
     private void reset(){
         boolean active=building;
         boolean returnToFollow=assisted;assisted=false;offer=null;
@@ -577,12 +593,12 @@ final class FlintConstruction {
         var voxel=draft.template.cells.get(nextVoxel);
         BlockPos pos=draft.origin.add(voxel.offset);
         boolean crossing=bridge(draft), fence=draft.gap!=null;
-        if(fence&&(!fenceValid(w,p,draft)||!p.canInteractWithBlockAt(pos,0)
+        if(fence&&(!fenceValid(w,p,draft)||!Compat.reaches(p,pos)
             ||w.raycast(new net.minecraft.world.RaycastContext(flint.getEyePos(),Vec3d.ofCenter(pos),
                 net.minecraft.world.RaycastContext.ShapeType.COLLIDER,net.minecraft.world.RaycastContext.FluidHandling.NONE,flint))
                 .getType()!=net.minecraft.util.hit.HitResult.Type.MISS
             ||!w.getOtherEntities(null,new Box(pos).expand(0,.5,0),
-                e->e instanceof LivingEntity&&e.isAlive()||e instanceof net.minecraft.entity.vehicle.VehicleEntity).isEmpty())){
+                e->e instanceof LivingEntity&&e.isAlive()||Compat.vehicle(e)).isEmpty())){
             reset();info(p,"flint.build.interrupted");return;
         }
         if(!w.isChunkLoaded(pos)||!w.canPlayerModifyAt(p,pos)||!w.getWorldBorder().contains(pos)

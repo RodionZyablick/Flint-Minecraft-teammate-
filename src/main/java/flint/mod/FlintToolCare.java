@@ -38,9 +38,9 @@ final class FlintToolCare {
         ItemStack stack=owner.getMainHandStack();
         boolean valid=free&&FlintConstruction.local(w)
             &&flint.squaredDistanceTo(owner)<=16&&!owner.isCreative()&&!owner.isSleeping()
-            &&!owner.isSprinting()&&!owner.isUsingItem()&&flint.canSee(owner)
+            &&!owner.isSprinting()&&!owner.isUsingItem()
             &&stack.getItem() instanceof PickaxeItem&&stack.isDamageable()
-            &&worn(stack.getMaxDamage(),stack.getDamage());
+            &&worn(stack.getMaxDamage(),stack.getDamage())&&flint.canSee(owner);
         if(!gate.stable(now,valid?stack:null,owner.getInventory().selectedSlot))return null;
         nextLine=now+1000;
         return "flint.toolcare.warn_"+Math.floorMod(variant++,2);

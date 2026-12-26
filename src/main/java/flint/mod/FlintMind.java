@@ -4,9 +4,12 @@ import java.util.EnumMap;
 final class FlintMind {
     /** Stable values for the tracked eye byte; old renders still map values 0–4. */
     enum Eye {
-        NEUTRAL(0), ALERT(1), CURIOUS(2), TENDER(3), UNEASY(4), SQUINT(5), FRUSTRATED(6), DELIGHT(7);
+        NEUTRAL(0), ALERT(1), CURIOUS(2), TENDER(3), UNEASY(4), SQUINT(5), FRUSTRATED(6), DELIGHT(7),
+        // Strong feelings: the glint itself changes shape. Everything from STAR on also has a body pose.
+        STAR(8), HEART(9), SURPRISE(10), CRY(11), ANGRY(12), SLEEPY(13), JOY(14), THINK(15), SMUG(16), DIZZY(17);
         final int id;
         Eye(int id){this.id=id;}
+        boolean strong(){return id>=8;}
         private static final Eye[] BY_ID=values();
         static Eye fromId(int id){return id>=0 && id<BY_ID.length?BY_ID[id]:NEUTRAL;}
     }

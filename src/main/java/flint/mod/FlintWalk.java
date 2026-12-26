@@ -17,6 +17,7 @@ final class FlintWalk {
     private Vec3d anchor, previousOwner, heading;
     private int travelEnd, formationSide, yieldUntil, nextYield, nextBuildingCheck;
     private BlockPos followGoal;
+    private int misses;
     private static final double WAIT_DISTANCE_SQ=36, RESUME_DISTANCE_SQ=16;
     FlintWalk(FlintEntity f){flint=f;}
     boolean guiding(){return guiding;}
@@ -33,6 +34,7 @@ final class FlintWalk {
     }
     void stop(){
         if(guiding||following)flint.getNavigation().stop();
+        flint.setSprinting(false);
         guiding=false;following=false;waitingForPlayer=false;yieldUntil=0;followGoal=null;
     }
     private void finish(PlayerEntity owner,String line){
@@ -87,16 +89,23 @@ final class FlintWalk {
             }else heading=heading.multiply(.65).add(direction.multiply(.35)).normalize();
             travelEnd=ticks+11;
         }
-        if(flint.isSitting()||gap>576){
+        if(flint.isSitting()){
             if(following)stop();
             return;
         }
         if(!(flint.getWorld() instanceof ServerWorld world))return;
+        if(gap>576){
+            if(following)stop();
+            return;
+        }
         if(ticks<yieldUntil&&following&&!flint.getNavigation().isIdle())return;
         if(ticks>=nextYield && tryYield(world,owner,gap))return;
 
-        double pace=sprintTicks>=6?1.28:1.02;
+        // Sprinting itself makes him 30% faster, so these are a stroll, a brisk walk and a real run beside a running owner.
+        boolean run=sprintTicks>=6||gap>81;
+        double pace=run?1.12:gap>20?1.24:1.02;
         if(following)flint.getNavigation().setSpeed(pace);
+        flint.setSprinting(run&&following&&!flint.getNavigation().isIdle());
         boolean alongside=heading!=null&&ticks<travelEnd&&gap<=49&&!owner.isSprinting()
             &&owner.isOnGround()&&Math.abs(flint.getY()-owner.getY())<1.1;
         if(ticks<nextPlan)return;
@@ -106,10 +115,10 @@ final class FlintWalk {
         }
         if(gap<=5.0){if(following)stop();return;}
         if(!following&&gap<11.0)return;
-        nextPlan=ticks+11;followGoal=null;
+        nextPlan=ticks+11+Math.min(40,misses*8);followGoal=null;
         Path p=flint.getNavigation().findPathTo(owner,1);
-        if(p!=null&&p.reachesTarget()&&flint.getNavigation().startMovingAlong(p,pace))following=true;
-        else if(following)stop();
+        if(p!=null&&p.reachesTarget()&&flint.getNavigation().startMovingAlong(p,pace)){following=true;misses=0;}
+        else{misses++;if(following)stop();}
     }
     private static Vec3d side(Vec3d heading){return new Vec3d(heading.z,0,-heading.x);}
 
@@ -139,7 +148,7 @@ final class FlintWalk {
     }
 
     private boolean tryYield(ServerWorld world,PlayerEntity owner,double gap){
-        if(gap>13||!owner.isOnGround()||!flint.isOnGround())return false;
+        if(gap>13||ticks%3!=0||!owner.isOnGround()||!flint.isOnGround())return false;
         var relative=flint.getPos().subtract(owner.getPos()).multiply(1,0,1);
         boolean approaching=heading!=null&&ticks<travelEnd&&relative.dotProduct(heading)>.26
             &&relative.dotProduct(heading)<2.9&&Math.abs(relative.dotProduct(side(heading)))<.68
@@ -150,7 +159,7 @@ final class FlintWalk {
             &&!owner.getMainHandStack().isOf(Items.CHEST)){
             nextBuildingCheck=ticks+6;
             if(owner.raycast(4.5,1,false) instanceof BlockHitResult hit&&hit.getType()==HitResult.Type.BLOCK
-                &&owner.canInteractWithBlockAt(hit.getBlockPos(),0)){
+                &&Compat.reaches(owner,hit.getBlockPos())){
                 var intended=hit.getBlockPos().offset(hit.getSide());
                 if(world.getBlockState(intended).isAir()&&flint.getBoundingBox().intersects(new Box(intended))){
                     place=intended;
